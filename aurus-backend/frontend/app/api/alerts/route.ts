@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from "next/server";
+
+import { serviceUrl } from "../_lib";
+
+export async function GET() {
+  try {
+    const response = await fetch(`${serviceUrl("alerts")}/alerts/history?limit=50`, { cache: "no-store" });
+    const data = await response.json();
+    return NextResponse.json(data, { status: response.status });
+  } catch (error) {
+    return NextResponse.json(
+      { detail: `Unable to fetch alerts: ${error instanceof Error ? error.message : "unknown"}` },
+      { status: 503 }
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const response = await fetch(`${serviceUrl("alerts")}/alerts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    return NextResponse.json(data, { status: response.status });
+  } catch (error) {
+    return NextResponse.json(
+      { detail: `Unable to create alert: ${error instanceof Error ? error.message : "unknown"}` },
+      { status: 503 }
+    );
+  }
+}

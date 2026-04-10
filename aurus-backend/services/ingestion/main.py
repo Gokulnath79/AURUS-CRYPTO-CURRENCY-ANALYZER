@@ -17,7 +17,8 @@ logger = logging.getLogger("ingestion")
 
 PRICE_TOPIC = settings.kafka_topic_price_ticks
 ORDERBOOK_TOPIC = settings.kafka_topic_orderbook_updates
-BTC_SYMBOL = "BTCUSD"
+MULTI_COINS = ["BTC", "ETH", "USDT", "SOL", "XRP", "BNB", "USDC", "ADA", "DOGE", "TRX", "SHIB", "BDX"]
+BINANCE_SYMBOLS = [f"{coin}USDT".lower() for coin in MULTI_COINS if coin not in {"USDT", "USDC"}] + ["usdtusdc"]
 
 
 class IngestionService:
@@ -60,12 +61,12 @@ class IngestionService:
             self.producer = None
         logger.info("ingestion service stopped")
 
-    async def publish_price_tick(self, exchange: str, payload: dict[str, Any]) -> None:
+    async def publish_price_tick(self, exchange: str, symbol: str, payload: dict[str, Any]) -> None:
         if self.producer is None:
             return
         message = {
             "exchange": exchange,
-            "symbol": BTC_SYMBOL,
+            "symbol": symbol,
             "event_type": "price_tick",
             "ingested_at": self._utc_now(),
             **payload,
@@ -73,12 +74,12 @@ class IngestionService:
         await self.producer.send_and_wait(PRICE_TOPIC, message)
         self.last_message_at[exchange] = message["ingested_at"]
 
-    async def publish_orderbook(self, exchange: str, payload: dict[str, Any]) -> None:
+    async def publish_orderbook(self, exchange: str, symbol: str, payload: dict[str, Any]) -> None:
         if self.producer is None:
             return
         message = {
             "exchange": exchange,
-            "symbol": BTC_SYMBOL,
+            "symbol": symbol,
             "event_type": "orderbook_update",
             "ingested_at": self._utc_now(),
             **payload,
@@ -117,7 +118,11 @@ class IngestionService:
             retry_seconds = min(retry_seconds * 2, 30)
 
     async def _binance_loop(self) -> None:
-        url = "wss://stream.binance.com:9443/stream?streams=btcusdt@trade/btcusdt@depth@100ms"
+        stream_paths: list[str] = []
+        for symbol in BINANCE_SYMBOLS:
+            stream_paths.append(f"{symbol}@trade")
+            stream_paths.append(f"{symbol}@depth@100ms")
+        url = f"wss://stream.binance.com:9443/stream?streams={'/'.join(stream_paths)}"
 
         async def subscribe(_: Any) -> None:
             return None
@@ -126,9 +131,12 @@ class IngestionService:
             msg = orjson.loads(raw)
             stream = msg.get("stream", "")
             data = msg.get("data", {})
+            stream_symbol = stream.split("@")[0].upper()
+            normalized_symbol = self._normalize_symbol(stream_symbol)
             if "trade" in stream:
                 await self.publish_price_tick(
                     "binance",
+                    normalized_symbol,
                     {
                         "event_time": data.get("E"),
                         "price": float(data["p"]),
@@ -141,6 +149,7 @@ class IngestionService:
                 asks = [[float(x[0]), float(x[1])] for x in data.get("a", [])[:10]]
                 await self.publish_orderbook(
                     "binance",
+                    normalized_symbol,
                     {"event_time": data.get("E"), "bids": bids, "asks": asks},
                 )
 
@@ -181,6 +190,7 @@ class IngestionService:
                             continue
                         await self.publish_price_tick(
                             "coinbase",
+                            "BTCUSD",
                             {
                                 "event_time": msg.get("timestamp"),
                                 "price": float(price),
@@ -202,6 +212,7 @@ class IngestionService:
                     if bids or asks:
                         await self.publish_orderbook(
                             "coinbase",
+                            "BTCUSD",
                             {"event_time": msg.get("timestamp"), "bids": bids[:10], "asks": asks[:10]},
                         )
 
@@ -232,6 +243,7 @@ class IngestionService:
                         continue
                     await self.publish_price_tick(
                         "kraken",
+                        "BTCUSD",
                         {
                             "event_time": msg.get("time_in"),
                             "price": float(last),
@@ -245,6 +257,7 @@ class IngestionService:
                     asks = [[float(x["price"]), float(x["qty"])] for x in item.get("asks", [])[:10]]
                     await self.publish_orderbook(
                         "kraken",
+                        "BTCUSD",
                         {"event_time": msg.get("time_in"), "bids": bids, "asks": asks},
                     )
 
@@ -278,6 +291,7 @@ class IngestionService:
                         continue
                     await self.publish_price_tick(
                         "okx",
+                        "BTCUSD",
                         {
                             "event_time": item.get("ts"),
                             "price": float(last),
@@ -291,6 +305,7 @@ class IngestionService:
                     asks = [[float(x[0]), float(x[1])] for x in item.get("asks", [])[:10]]
                     await self.publish_orderbook(
                         "okx",
+                        "BTCUSD",
                         {"event_time": item.get("ts"), "bids": bids, "asks": asks},
                     )
 
@@ -299,6 +314,15 @@ class IngestionService:
     @staticmethod
     def _utc_now() -> str:
         return datetime.now(timezone.utc).isoformat()
+
+    @staticmethod
+    def _normalize_symbol(raw: str) -> str:
+        symbol = raw.upper()
+        if symbol.endswith("USDT"):
+            return symbol[:-4] + "USD"
+        if symbol.endswith("USDC"):
+            return symbol[:-4] + "USD"
+        return symbol
 
 
 ingestion_service = IngestionService()

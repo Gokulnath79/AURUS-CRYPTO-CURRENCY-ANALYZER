@@ -2,12 +2,17 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from shared.auth import decode_access_token
+from shared.config import get_settings
 from shared.redis_client import check_redis, redis_client
 from shared.schemas import HealthResponse
 
-app = FastAPI(title="aurus-api", version="1.0.0")
+settings = get_settings()
+security = HTTPBearer(auto_error=False)
+app = FastAPI(title="aurus-api", version="2.0.0")
 
 
 async def _read_metric(symbol: str) -> dict[str, str]:
@@ -36,6 +41,13 @@ def _parse_float(value: str | None, metric_name: str, symbol: str) -> float:
         ) from exc
 
 
+def _validate_symbol(symbol: str) -> str:
+    normalized = symbol.upper()
+    if normalized not in settings.supported_symbols_list:
+        raise HTTPException(status_code=400, detail=f"Unsupported symbol: {normalized}")
+    return normalized
+
+
 async def _load_latest_metrics(symbol: str) -> dict[str, Any]:
     key = f"processor:latest:{symbol}"
     vwap_raw, spread_raw, updated_at = await redis_client.hmget(
@@ -59,6 +71,22 @@ async def _load_latest_metrics(symbol: str) -> dict[str, Any]:
     }
 
 
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> dict[str, str]:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    subject = decode_access_token(credentials.credentials)
+    if not subject:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    return {"email": subject}
+
+
+@app.get("/symbols")
+async def supported_symbols() -> dict[str, list[str]]:
+    return {"symbols": settings.supported_symbols_list}
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     redis_ok = await check_redis()
@@ -67,8 +95,11 @@ async def health() -> HealthResponse:
 
 
 @app.get("/price")
-async def get_price(symbol: str = Query(default="BTCUSD", min_length=3, max_length=20)) -> dict[str, Any]:
-    normalized_symbol = symbol.upper()
+async def get_price(
+    symbol: str = Query(default="BTCUSD", min_length=3, max_length=20),
+    _: dict[str, str] = Depends(get_current_user),
+) -> dict[str, Any]:
+    normalized_symbol = _validate_symbol(symbol)
     try:
         metrics = await _load_latest_metrics(normalized_symbol)
     except HTTPException:
@@ -91,8 +122,11 @@ async def get_price(symbol: str = Query(default="BTCUSD", min_length=3, max_leng
 
 
 @app.get("/spread")
-async def get_spread(symbol: str = Query(default="BTCUSD", min_length=3, max_length=20)) -> dict[str, Any]:
-    normalized_symbol = symbol.upper()
+async def get_spread(
+    symbol: str = Query(default="BTCUSD", min_length=3, max_length=20),
+    _: dict[str, str] = Depends(get_current_user),
+) -> dict[str, Any]:
+    normalized_symbol = _validate_symbol(symbol)
     try:
         metrics = await _load_latest_metrics(normalized_symbol)
     except HTTPException:
@@ -117,7 +151,7 @@ async def get_spread(symbol: str = Query(default="BTCUSD", min_length=3, max_len
 @app.websocket("/ws/live-price")
 async def ws_live_price(websocket: WebSocket) -> None:
     await websocket.accept()
-    symbol = websocket.query_params.get("symbol", "BTCUSD").upper()
+    symbol = _validate_symbol(websocket.query_params.get("symbol", "BTCUSD"))
     key = f"processor:latest:{symbol}"
     last_sent_updated_at: str | None = None
     try:

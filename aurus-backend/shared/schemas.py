@@ -1,4 +1,5 @@
-﻿from datetime import datetime, timezone
+from datetime import datetime, timezone
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -21,3 +22,14 @@ class SentimentRequest(BaseModel):
 class SentimentResponse(BaseModel):
     score: float
     label: str
+
+
+class ErrorResponse(BaseModel):
+    status: str = "error"
+    code: str
+    message: str
+
+
+class SuccessResponse(BaseModel):
+    status: str = "success"
+    data: dict[str, Any]

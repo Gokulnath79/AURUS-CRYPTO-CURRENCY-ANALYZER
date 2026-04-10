@@ -92,14 +92,42 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      kafka:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      timescaledb:
-        condition: service_healthy
+      - kafka
+      - redis
+      - timescaledb
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  auth:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: aurus-auth
+    env_file:
+      - .env
+    environment:
+      TIMESCALE_HOST: timescaledb
+      TIMESCALE_PORT: 5432
+      TIMESCALE_DB: aurus
+      TIMESCALE_USER: aurus
+      TIMESCALE_PASSWORD: aurus_password
+      JWT_SECRET_KEY: change_me_in_production
+      JWT_ALGORITHM: HS256
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: 1440
+    command: uvicorn services.auth.main:app --host 0.0.0.0 --port 8007
+    volumes:
+      - ./:/app
+    ports:
+      - "8007:8007"
+    depends_on:
+      - timescaledb
+      - redis
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8007/health', timeout=5)\""]
       interval: 15s
       timeout: 5s
       retries: 10
@@ -123,8 +151,7 @@ services:
     ports:
       - "8001:8001"
     depends_on:
-      kafka:
-        condition: service_healthy
+      - kafka
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)\""]
       interval: 15s
@@ -158,12 +185,9 @@ services:
     ports:
       - "8002:8002"
     depends_on:
-      kafka:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      timescaledb:
-        condition: service_healthy
+      - kafka
+      - redis
+      - timescaledb
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)\""]
       interval: 15s
@@ -236,8 +260,7 @@ services:
     ports:
       - "8004:8004"
     depends_on:
-      redis:
-        condition: service_healthy
+      - redis
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8004/health', timeout=5)\""]
       interval: 15s
@@ -264,8 +287,7 @@ services:
     volumes:
       - ./:/app
     depends_on:
-      redis:
-        condition: service_healthy
+      - redis
 
   chat:
     build:
@@ -293,10 +315,8 @@ services:
     ports:
       - "8006:8006"
     depends_on:
-      redis:
-        condition: service_healthy
-      timescaledb:
-        condition: service_healthy
+      - redis
+      - timescaledb
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8006/health', timeout=5)\""]
       interval: 15s
@@ -315,20 +335,18 @@ services:
       NEXT_SENTIMENT_API_URL: http://sentiment:8003
       NEXT_ALERTS_API_URL: http://alerts:8004
       NEXT_AI_API_URL: http://ai:8005
+      NEXT_AUTH_API_URL: http://auth:8007
     command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3000"
     volumes:
       - ./:/app
     ports:
       - "3000:3000"
     depends_on:
-      backend:
-        condition: service_healthy
-      sentiment:
-        condition: service_healthy
-      alerts:
-        condition: service_healthy
-      ai:
-        condition: service_healthy
+      - backend
+      - sentiment
+      - alerts
+      - ai
+      - auth
 
 volumes:
   timescaledb_data:

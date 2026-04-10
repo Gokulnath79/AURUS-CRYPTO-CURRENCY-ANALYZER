@@ -1,0 +1,5 @@
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot'; uvicorn services.auth.main:app --host 0.0.0.0 --port 8007"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot'; uvicorn services.sentiment.main:app --host 0.0.0.0 --port 8003"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot'; uvicorn services.alerts.main:app --host 0.0.0.0 --port 8004"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot'; uvicorn services.ai.main:app --host 0.0.0.0 --port 8005"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PSScriptRoot'; uvicorn services.api.main:app --host 0.0.0.0 --port 8000"

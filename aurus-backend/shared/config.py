@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     chat_max_tokens: int = 400
     chat_context_limit: int = 30
 
+    jwt_secret_key: str = "change_me_in_production"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 60 * 24
+
+    supported_symbols: str = (
+        "BTCUSD,ETHUSD,USDTUSD,SOLUSD,XRPUSD,BNBUSD,USDCUSD,ADAUSD,DOGEUSD,TRXUSD,SHIBUSD,BDXUSD"
+    )
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
@@ -54,6 +62,10 @@ class Settings(BaseSettings):
     @property
     def redis_url(self) -> str:
         return f"redis://{self.redis_host}:{self.redis_port}/0"
+
+    @property
+    def supported_symbols_list(self) -> list[str]:
+        return [s.strip().upper() for s in self.supported_symbols.split(",") if s.strip()]
 
 
 @lru_cache

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 from transformers import pipeline
 
@@ -134,7 +134,7 @@ class SentimentEngine:
             return "bullish"
         return "neutral"
 
-    def get_snapshot(self) -> SentimentResponse:
+    def get_snapshot(self, symbol: str) -> SentimentResponse:
         if not self.window:
             raise HTTPException(status_code=503, detail="Sentiment pipeline has not processed data yet.")
 
@@ -203,9 +203,10 @@ async def health() -> HealthResponse:
 
 
 @app.get("/sentiment", response_model=SentimentResponse)
-async def get_sentiment() -> SentimentResponse:
+async def get_sentiment(symbol: str = Query(default="BTCUSD")) -> SentimentResponse:
     try:
-        return engine.get_snapshot()
+        _ = symbol.upper()
+        return engine.get_snapshot(symbol=_)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

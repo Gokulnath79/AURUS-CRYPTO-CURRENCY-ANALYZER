@@ -1,0 +1,199 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+type ApiResponse = { status?: string; code?: string; message?: string; error?: string; detail?: string; data?: Record<string, unknown> };
+
+function getErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== "object") return fallback;
+  const p = payload as Record<string, unknown>;
+  if (typeof p.message === "string") return p.message;
+  if (typeof p.error === "string") return p.error;
+  if (typeof p.detail === "string") return p.detail;
+  return fallback;
+}
+
+export default function RegisterPage() {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  function isValidName(n: string): boolean {
+    const trimmed = n.trim();
+    return trimmed.length >= 3 && trimmed.length <= 80;
+  }
+
+  function isValidEmail(e: string): boolean {
+    const trimmed = e.trim().toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) && trimmed.length <= 254;
+  }
+
+  function isValidPassword(p: string): boolean {
+    return p.length >= 8 && p.length <= 128;
+  }
+
+  const formValid = isValidName(name) && isValidEmail(email) && isValidPassword(password) && password === confirmPassword && !loading;
+
+  async function submit() {
+    if (!formValid) return;
+
+    setLoading(true);
+    setError("");
+
+    try {
+      const registerResponse = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+        }),
+      });
+
+      let registerData: ApiResponse;
+      try {
+        registerData = (await registerResponse.json()) as ApiResponse;
+      } catch {
+        throw new Error("Server error. Please try again.");
+      }
+
+      if (!registerResponse.ok) {
+        throw new Error(getErrorMessage(registerData, "Registration failed. Please try again."));
+      }
+
+      const loginResponse = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+        }),
+      });
+
+      let loginData: ApiResponse;
+      try {
+        loginData = (await loginResponse.json()) as ApiResponse;
+      } catch {
+        throw new Error("Server error. Please try again.");
+      }
+
+      const loginDataObj = loginData.data ?? {};
+      const accessToken = typeof loginDataObj.access_token === "string" ? loginDataObj.access_token : "";
+
+      if (!loginResponse.ok || !accessToken) {
+        setError("Account created! Please log in.");
+        return;
+      }
+
+      localStorage.setItem("aurus_token", accessToken);
+      router.replace("/dashboard");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#0a1018] p-6">
+      <div className="w-full max-w-md rounded-2xl border border-cyan-200/20 bg-white/10 p-7 backdrop-blur-xl">
+        <h1 className="text-2xl font-semibold text-white">Create Account</h1>
+        <p className="mt-1 text-sm text-slate-300">Join our intelligence workspace.</p>
+
+        <div className="mt-6 space-y-4">
+          {/* Name Input */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Full Name</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="John Doe"
+              maxLength={80}
+              className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
+            />
+            {name && !isValidName(name) && (
+              <p className="mt-1 text-xs text-amber-400">Name must be at least 3 characters.</p>
+            )}
+          </div>
+
+          {/* Email Input */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Email Address</label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              maxLength={254}
+              className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
+            />
+            {email && !isValidEmail(email) && (
+              <p className="mt-1 text-xs text-amber-400">Please enter a valid email address.</p>
+            )}
+          </div>
+
+          {/* Password Input */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter password"
+              maxLength={128}
+              className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
+            />
+            {password && !isValidPassword(password) && (
+              <p className="mt-1 text-xs text-amber-400">Password must be at least 8 characters (max 128).</p>
+            )}
+          </div>
+
+          {/* Confirm Password Input */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Confirm Password</label>
+            <input
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Confirm password"
+              maxLength={128}
+              className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
+            />
+            {confirmPassword && password !== confirmPassword && (
+              <p className="mt-1 text-xs text-amber-400">Passwords do not match.</p>
+            )}
+          </div>
+
+          {/* Error Message */}
+          {error && <p className="text-sm text-rose-400 bg-rose-900/20 rounded-lg p-3 border border-rose-900/40">{error}</p>}
+
+          {/* Register Button */}
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={!formValid}
+            className="w-full mt-6 rounded-lg bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed transition"
+          >
+            {loading ? "Creating account..." : "Create Account"}
+          </button>
+
+          {/* Login Link */}
+          <p className="text-center text-sm text-slate-400">
+            Already have an account?{" "}
+            <Link href="/login" className="text-cyan-300 hover:text-cyan-200 underline font-medium">
+              Sign in
+            </Link>
+          </p>
+        </div>
+      </div>
+    </main>
+  );
+}

@@ -1,10 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-import { serviceUrl } from "../_lib";
+import { authHeader, serviceUrl } from "../_lib";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTCUSD";
+  const auth = request.headers.get("authorization");
   try {
-    const response = await fetch(`${serviceUrl("backend")}/price?symbol=BTCUSD`, { cache: "no-store" });
+    const response = await fetch(`${serviceUrl("backend")}/price?symbol=${encodeURIComponent(symbol)}`, {
+      cache: "no-store",
+      headers: authHeader(auth),
+    });
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });
   } catch (error) {

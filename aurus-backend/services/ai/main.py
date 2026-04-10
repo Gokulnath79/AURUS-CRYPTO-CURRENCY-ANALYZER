@@ -5,10 +5,12 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
 
 from services.ai.model import ModelMetadata, OhlcvTransformer, load_checkpoint
+from shared.database import engine
 from shared.schemas import HealthResponse
 
 MODEL_PATH = Path(os.getenv("AI_MODEL_PATH", "services/ai/models/transformer_ohlcv.pt"))
@@ -78,6 +80,48 @@ def _prepare_input(points: list[OhlcvPoint], meta: ModelMetadata) -> torch.Tenso
     return x.unsqueeze(0)
 
 
+async def _build_ohlcv_from_db(symbol: str, seq_len: int) -> list[OhlcvPoint]:
+    async with engine.begin() as connection:
+        result = await connection.execute(
+            text(
+                """
+                SELECT time, metric_value
+                FROM market_metrics
+                WHERE symbol = :symbol
+                  AND metric_name = 'volume_weighted_price'
+                ORDER BY time DESC
+                LIMIT :limit
+                """
+            ),
+            {"symbol": symbol.upper(), "limit": max(seq_len + 20, 120)},
+        )
+        rows = list(result.mappings())
+
+    if len(rows) < seq_len:
+        raise HTTPException(status_code=404, detail=f"Not enough OHLCV proxy data for symbol {symbol}.")
+
+    rows.reverse()
+    points: list[OhlcvPoint] = []
+    prev = float(rows[0]["metric_value"])
+    for row in rows:
+        close = float(row["metric_value"])
+        open_price = prev
+        high = max(open_price, close)
+        low = min(open_price, close)
+        volume = abs(close - open_price) * 1000.0 + 100.0
+        points.append(
+            OhlcvPoint(
+                open=open_price,
+                high=high,
+                low=low,
+                close=close,
+                volume=volume,
+            )
+        )
+        prev = close
+    return points[-seq_len:]
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     loaded = MODEL_PATH.exists()
@@ -88,6 +132,23 @@ async def health() -> HealthResponse:
 async def ai_signal(request: SignalRequest) -> SignalResponse:
     loaded_model, meta = _ensure_model_loaded()
     x = _prepare_input(request.ohlcv, meta)
+
+    with torch.no_grad():
+        logits = loaded_model(x)
+        probs = torch.softmax(logits, dim=1).squeeze(0).detach().cpu().tolist()
+
+    class_probs = {name: float(prob) for name, prob in zip(meta.class_names, probs, strict=True)}
+    predicted_idx = int(torch.tensor(probs).argmax().item())
+    signal = meta.class_names[predicted_idx]
+    confidence = float(probs[predicted_idx] * 100.0)
+    return SignalResponse(signal=signal, confidence=confidence, probabilities=class_probs)
+
+
+@app.get("/ai/signal", response_model=SignalResponse)
+async def ai_signal_by_symbol(symbol: str = Query(default="BTCUSD")) -> SignalResponse:
+    loaded_model, meta = _ensure_model_loaded()
+    candles = await _build_ohlcv_from_db(symbol=symbol.upper(), seq_len=meta.seq_len)
+    x = _prepare_input(candles, meta)
 
     with torch.no_grad():
         logits = loaded_model(x)

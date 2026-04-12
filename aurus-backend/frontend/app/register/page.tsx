@@ -47,7 +47,7 @@ function getErrorMessage(payload: unknown, fallback: string): string {
         .map(err => typeof err === "object" && err !== null && "msg" in err 
           ? (err as Record<string, unknown>).msg 
           : String(err))
-        .filter(msg => typeof msg === "string" && msg.length > 0);
+        .filter((msg): msg is string => typeof msg === "string" && (msg as string).length > 0);
       if (messages.length > 0) return messages[0];
     }
   }

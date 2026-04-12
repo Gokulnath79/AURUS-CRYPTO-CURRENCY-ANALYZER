@@ -4,6 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+const MAX_PASSWORD_BYTES = 72;
+const MIN_PASSWORD_CHARS = 8;
+
 type ApiResponse = { status?: string; code?: string; message?: string; error?: string; detail?: string; data?: Record<string, unknown> };
 
 function getErrorMessage(payload: unknown, fallback: string): string {
@@ -13,6 +16,23 @@ function getErrorMessage(payload: unknown, fallback: string): string {
   if (typeof p.error === "string") return p.error;
   if (typeof p.detail === "string") return p.detail;
   return fallback;
+}
+
+function getUtf8ByteLength(str: string): number {
+  return new TextEncoder().encode(str).length;
+}
+
+function truncateToMaxBytes(str: string, maxBytes: number): string {
+  let result = "";
+  for (const char of str) {
+    const test = result + char;
+    if (getUtf8ByteLength(test) <= maxBytes) {
+      result = test;
+    } else {
+      break;
+    }
+  }
+  return result;
 }
 
 export default function RegisterPage() {
@@ -35,7 +55,18 @@ export default function RegisterPage() {
   }
 
   function isValidPassword(p: string): boolean {
-    return p.length >= 8 && p.length <= 128;
+    const bytes = getUtf8ByteLength(p);
+    return p.length >= MIN_PASSWORD_CHARS && bytes <= MAX_PASSWORD_BYTES;
+  }
+
+  function handlePasswordChange(value: string) {
+    const truncated = truncateToMaxBytes(value, MAX_PASSWORD_BYTES);
+    setPassword(truncated);
+  }
+
+  function handleConfirmPasswordChange(value: string) {
+    const truncated = truncateToMaxBytes(value, MAX_PASSWORD_BYTES);
+    setConfirmPassword(truncated);
   }
 
   const formValid = isValidName(name) && isValidEmail(email) && isValidPassword(password) && password === confirmPassword && !loading;
@@ -146,13 +177,12 @@ export default function RegisterPage() {
             <input
               type="password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => handlePasswordChange(e.target.value)}
               placeholder="Enter password"
-              maxLength={128}
               className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
             />
             {password && !isValidPassword(password) && (
-              <p className="mt-1 text-xs text-amber-400">Password must be at least 8 characters (max 128).</p>
+              <p className="mt-1 text-xs text-amber-400">Password must be at least 8 characters.</p>
             )}
           </div>
 
@@ -162,9 +192,8 @@ export default function RegisterPage() {
             <input
               type="password"
               value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
+              onChange={(e) => handleConfirmPasswordChange(e.target.value)}
               placeholder="Confirm password"
-              maxLength={128}
               className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
             />
             {confirmPassword && password !== confirmPassword && (

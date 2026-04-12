@@ -124,14 +124,17 @@ services:
     ports:
       - "8007:8007"
     depends_on:
-      - timescaledb
-      - redis
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8007/health', timeout=5)\""]
-      interval: 15s
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8007/health/ready', timeout=5)\""]
+      interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 20s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
 
   ingestion:
     build:

@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+const MAX_PASSWORD_BYTES = 72;
+
 type ApiResponse = { status?: string; code?: string; message?: string; error?: string; detail?: string; data?: Record<string, unknown> };
 
 function getErrorMessage(payload: unknown, fallback: string): string {
@@ -13,6 +15,23 @@ function getErrorMessage(payload: unknown, fallback: string): string {
   if (typeof p.error === "string") return p.error;
   if (typeof p.detail === "string") return p.detail;
   return fallback;
+}
+
+function getUtf8ByteLength(str: string): number {
+  return new TextEncoder().encode(str).length;
+}
+
+function truncateToMaxBytes(str: string, maxBytes: number): string {
+  let result = "";
+  for (const char of str) {
+    const test = result + char;
+    if (getUtf8ByteLength(test) <= maxBytes) {
+      result = test;
+    } else {
+      break;
+    }
+  }
+  return result;
 }
 
 export default function LoginPage() {
@@ -28,7 +47,12 @@ export default function LoginPage() {
   }
 
   function isValidPassword(p: string): boolean {
-    return p.length >= 8 && p.length <= 128;
+    return p.length >= 8 && getUtf8ByteLength(p) <= MAX_PASSWORD_BYTES;
+  }
+
+  function handlePasswordChange(value: string) {
+    const truncated = truncateToMaxBytes(value, MAX_PASSWORD_BYTES);
+    setPassword(truncated);
   }
 
   const formValid = isValidEmail(email) && isValidPassword(password) && !loading;
@@ -102,9 +126,8 @@ export default function LoginPage() {
             <input
               type="password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => handlePasswordChange(e.target.value)}
               placeholder="Enter password"
-              maxLength={128}
               className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
             />
           </div>

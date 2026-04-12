@@ -8,16 +8,17 @@ from shared.config import get_settings
 settings = get_settings()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Bcrypt has a hard limit of 72 BYTES for password hashing
+# Bcrypt has a hard limit of 72 BYTES for password hashing inclusive of null terminator
 # Reference: https://tools.ietf.org/html/crypt#section-5.3
-MAX_BCRYPT_PASSWORD_BYTES = 72
+# Maximum user password length string is therefore 71 bytes.
+MAX_BCRYPT_PASSWORD_BYTES = 71
 
 
 def hash_password(password: str) -> str:
     """Hash a password using bcrypt.
     
-    Bcrypt has a hard limit of 72 BYTES (not characters) for password input.
-    This function enforces that limit to prevent truncation of longer passwords.
+    Bcrypt has a hard limit of 72 BYTES (inclusive of null byte) for password input.
+    This function enforces a limit of 71 string bytes to prevent truncation of longer passwords.
     
     Args:
         password: Plain text password to hash
@@ -26,12 +27,12 @@ def hash_password(password: str) -> str:
         Hashed password suitable for storage
         
     Raises:
-        ValueError: If password exceeds 72 bytes when UTF-8 encoded
+        ValueError: If password exceeds 71 bytes when UTF-8 encoded
     """
     byte_length = len(password.encode("utf-8"))
     if byte_length > MAX_BCRYPT_PASSWORD_BYTES:
         raise ValueError(
-            f"Password must be 72 bytes or less (current: {byte_length} bytes)"
+            f"Password must be 71 bytes or less (current: {byte_length} bytes)"
         )
     return pwd_context.hash(password)
 

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-const MAX_PASSWORD_BYTES = 72;
+const MAX_PASSWORD_BYTES = 71;
 const MIN_PASSWORD_CHARS = 8;
 
 type ApiResponse = { 
@@ -61,7 +61,12 @@ function getUtf8ByteLength(str: string): number {
 
 function truncateToMaxBytes(str: string, maxBytes: number): string {
   let result = "";
-  for (const char of str) {
+  // Use Intl.Segmenter to prevent truncating wide multi-byte characters and creating corrupt UTF-8 sequences
+  const segments = typeof Intl !== 'undefined' && Intl.Segmenter
+    ? Array.from(new Intl.Segmenter().segment(str)).map(x => x.segment)
+    : Array.from(str);
+  
+  for (const char of segments) {
     const test = result + char;
     if (getUtf8ByteLength(test) <= maxBytes) {
       result = test;
@@ -85,7 +90,7 @@ function getPasswordErrorMessage(password: string): string {
   
   // Check for maximum byte length (shouldn't happen due to truncation, but show if it does)
   if (byteLength > MAX_PASSWORD_BYTES) {
-    return `Password is too long (${byteLength} bytes / max 72 bytes).`;
+    return `Password is too long (${byteLength} bytes / max 71 bytes).`;
   }
   
   return "";
@@ -122,7 +127,7 @@ export default function RegisterPage() {
     
     // Show message if truncation occurred
     if (getUtf8ByteLength(truncated) < getUtf8ByteLength(value)) {
-      setPasswordTruncatedMessage("Password truncated to 72 bytes maximum.");
+      setPasswordTruncatedMessage("Password truncated to 71 bytes maximum.");
     } else {
       setPasswordTruncatedMessage("");
     }

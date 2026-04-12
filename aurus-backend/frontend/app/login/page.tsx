@@ -6,14 +6,47 @@ import { useRouter } from "next/navigation";
 
 const MAX_PASSWORD_BYTES = 72;
 
-type ApiResponse = { status?: string; code?: string; message?: string; error?: string; detail?: string; data?: Record<string, unknown> };
+type ApiResponse = { 
+  status?: string; 
+  code?: string; 
+  message?: string; 
+  error?: string; 
+  detail?: string | Array<{ msg: string; loc?: string[] }>; 
+  data?: Record<string, unknown> 
+};
 
 function getErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
   const p = payload as Record<string, unknown>;
+  
+  // Check for message field first (our standard error format)
   if (typeof p.message === "string") return p.message;
   if (typeof p.error === "string") return p.error;
-  if (typeof p.detail === "string") return p.detail;
+  
+  // Handle detail field - could be string or array
+  if (p.detail !== undefined) {
+    // If detail is string, use it directly
+    if (typeof p.detail === "string") return p.detail;
+    
+    // If detail is array (Pydantic validation error), extract first error message
+    if (Array.isArray(p.detail)) {
+      for (const err of p.detail) {
+        if (typeof err === "object" && err !== null) {
+          const errObj = err as Record<string, unknown>;
+          // Try to get the msg field from error object
+          if (typeof errObj.msg === "string") return errObj.msg;
+        }
+      }
+      // If we couldn't extract a specific error, join all messages
+      const messages = p.detail
+        .map(err => typeof err === "object" && err !== null && "msg" in err 
+          ? (err as Record<string, unknown>).msg 
+          : String(err))
+        .filter(msg => typeof msg === "string" && msg.length > 0);
+      if (messages.length > 0) return messages[0];
+    }
+  }
+  
   return fallback;
 }
 
@@ -127,6 +160,7 @@ export default function LoginPage() {
               type="password"
               value={password}
               onChange={(e) => handlePasswordChange(e.target.value)}
+              onInput={(e) => handlePasswordChange(e.currentTarget.value)}
               placeholder="Enter password"
               className="w-full rounded-lg border border-slate-400/40 bg-slate-900/50 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-1 focus:ring-cyan-400/30 transition"
             />

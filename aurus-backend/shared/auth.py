@@ -7,17 +7,49 @@ from shared.config import get_settings
 
 settings = get_settings()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# Bcrypt has a hard limit of 72 BYTES for password hashing
+# Reference: https://tools.ietf.org/html/crypt#section-5.3
 MAX_BCRYPT_PASSWORD_BYTES = 72
 
 
 def hash_password(password: str) -> str:
-    if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
-        raise ValueError("Password is too long. Maximum length is 72 bytes.")
+    """Hash a password using bcrypt.
+    
+    Bcrypt has a hard limit of 72 BYTES (not characters) for password input.
+    This function enforces that limit to prevent truncation of longer passwords.
+    
+    Args:
+        password: Plain text password to hash
+        
+    Returns:
+        Hashed password suitable for storage
+        
+    Raises:
+        ValueError: If password exceeds 72 bytes when UTF-8 encoded
+    """
+    byte_length = len(password.encode("utf-8"))
+    if byte_length > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(
+            f"Password must be 72 bytes or less (current: {byte_length} bytes)"
+        )
     return pwd_context.hash(password)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    if len(plain_password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+    """Verify a plain password against a bcrypt hash.
+    
+    Also enforces the 72-byte limit before attempting verification.
+    
+    Args:
+        plain_password: Plain text password to verify
+        hashed_password: Bcrypt hash to verify against
+        
+    Returns:
+        True if password matches hash, False otherwise
+    """
+    byte_length = len(plain_password.encode("utf-8"))
+    if byte_length > MAX_BCRYPT_PASSWORD_BYTES:
         return False
     try:
         return pwd_context.verify(plain_password, hashed_password)

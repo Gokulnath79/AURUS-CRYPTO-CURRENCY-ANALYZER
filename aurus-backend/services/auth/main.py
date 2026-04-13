@@ -118,17 +118,12 @@ class RegisterRequest(BaseModel):
     @field_validator('password')
     @classmethod
     def validate_password_bytes(cls, v: str) -> str:
-        """Validate password is between 8-71 bytes when UTF-8 encoded.
-        
-        Bcrypt limitation: passwords longer than 72 bytes (inclusive of null byte) are rejected.
-        """
-        byte_length = len(v.encode('utf-8'))
-        
+        """Validate password UTF-8 byte length for bcrypt (max 72 bytes)."""
+        byte_length = len(v.encode("utf-8"))
         if byte_length > MAX_BCRYPT_PASSWORD_BYTES:
             raise ValueError(
-                f"Password must be 71 bytes or less (current: {byte_length} bytes)"
+                f"Password must be 72 bytes or less (current: {byte_length} bytes)"
             )
-        
         return v
 
 
@@ -143,17 +138,12 @@ class LoginRequest(BaseModel):
     @field_validator('password')
     @classmethod
     def validate_password_bytes(cls, v: str) -> str:
-        """Validate password is between 8-71 bytes when UTF-8 encoded.
-        
-        Bcrypt limitation: passwords longer than 72 bytes (inclusive of null byte) are rejected.
-        """
-        byte_length = len(v.encode('utf-8'))
-        
+        """Validate password UTF-8 byte length for bcrypt (max 72 bytes)."""
+        byte_length = len(v.encode("utf-8"))
         if byte_length > MAX_BCRYPT_PASSWORD_BYTES:
             raise ValueError(
-                f"Password must be 71 bytes or less (current: {byte_length} bytes)"
+                f"Password must be 72 bytes or less (current: {byte_length} bytes)"
             )
-        
         return v
 
 
@@ -168,64 +158,44 @@ def error(code: str, message: str, status_code: int) -> JSONResponse:
 
 
 def sanitize_error_message(exc: Exception) -> str:
-    """Sanitize error messages with strict password validation error handling.
-    
-    Only converts messages that explicitly mention both "71" and "byte" or
-    the exact bcrypt error message to prevent false positives.
-    This ensures only real password length errors are reclassified.
+    """Map only known bcrypt/password length errors to a friendly message.
+
+    Avoid broad patterns (e.g. generic \"exceed\" / \"maximum\") so unrelated DB or
+    driver errors are not mislabeled as password length issues.
     """
-    message = str(exc)
-    lower = message.lower()
-    
-    # STRICT: Only match messages that contain BOTH "71" AND "byte" literally
-    if "71" in message and "byte" in lower:
-        return "Password must be 71 bytes or less. Please use a shorter password."
-    
-    # Also match the exact bcrypt error message just in case
-    if "password is too long. maximum length is 72 bytes" in lower:
-        return "Password must be 71 bytes or less. Please use a shorter password."
-    
-    # Default fallback - do NOT try to guess about password errors
+    lower = str(exc).lower()
+    if "password must be 72 bytes or less" in lower:
+        return "Password must be 72 bytes or less. Please use a shorter password."
+    if "cannot be longer than 72 bytes" in lower and "password" in lower:
+        return "Password must be 72 bytes or less. Please use a shorter password."
+    if "maximum length is 72 bytes" in lower:
+        return "Password must be 72 bytes or less. Please use a shorter password."
     return "Something went wrong. Please try again."
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request, exc: RequestValidationError) -> JSONResponse:
-    """Handle Pydantic validation errors with structured JSON response.
-    
-    Converts FastAPI's default validation error format (array of errors)
-    into a structured ErrorResponse format for consistency.
-    """
+async def validation_exception_handler(_request, exc: RequestValidationError) -> JSONResponse:
+    """Return the same ErrorResponse shape as other auth errors (status, code, message)."""
     errors = exc.errors()
-    
-    # Extract the first error for user-friendly message
-    if errors:
-        first_error = errors[0]
-        field = first_error.get("loc", [None])[-1]  # Get field name
-        msg = first_error.get("msg", "Validation failed")
-        
-        # Pass pure Pydantic validation errors through cleanly when they don't involve the custom max capacity validation
-        if field == "password":
-            user_message = msg
-            if "Value error," in msg:
-                temp_exc = ValueError(msg)
-                user_message = sanitize_error_message(temp_exc)
-            
-            return JSONResponse(
-                status_code=422,
-                content={"code": "VALIDATION_ERROR", "message": user_message}
-            )
-        
-        # For other fields, return sanitized generic message
-        return JSONResponse(
-            status_code=422,
-            content={"code": "VALIDATION_ERROR", "message": f"{field}: {msg}"}
-        )
-    
-    return JSONResponse(
-        status_code=422,
-        content={"code": "VALIDATION_ERROR", "message": "Validation failed"}
-    )
+    if not errors:
+        return error("VALIDATION_ERROR", "Validation failed", 422)
+
+    first = errors[0]
+    loc = first.get("loc", ())
+    field = loc[-1] if loc else None
+    msg = first.get("msg", "Validation failed")
+
+    if field == "password":
+        user_message = msg
+        if isinstance(msg, str) and msg.startswith("Value error, "):
+            inner = msg.removeprefix("Value error, ").strip()
+            user_message = sanitize_error_message(ValueError(inner))
+            if user_message == "Something went wrong. Please try again.":
+                user_message = inner
+        return error("VALIDATION_ERROR", user_message, 422)
+
+    field_label = str(field) if field is not None else "field"
+    return error("VALIDATION_ERROR", f"{field_label}: {msg}", 422)
 
 
 @app.exception_handler(Exception)
@@ -287,9 +257,15 @@ async def register(request: RegisterRequest) -> JSONResponse:
                 logger.warning(f"Registration failed - email already exists: {email}")
                 return error("EMAIL_EXISTS", "An account with this email already exists.", 409)
 
-            # Create new user
-            # Note: Password length already validated by Pydantic field_validator
-            # hash_password() will do final check and raise if somehow > 72 bytes
+            # hash_password enforces 72-byte limit (defense-in-depth after Pydantic)
+            try:
+                hashed_pw = hash_password(request.password)
+            except ValueError as hash_err:
+                friendly = sanitize_error_message(hash_err)
+                if friendly != "Something went wrong. Please try again.":
+                    return error("VALIDATION_ERROR", friendly, 400)
+                raise
+
             try:
                 await connection.execute(
                     text(
@@ -301,16 +277,16 @@ async def register(request: RegisterRequest) -> JSONResponse:
                     {
                         "name": name,
                         "email": email,
-                        "hashed_password": hash_password(request.password),
+                        "hashed_password": hashed_pw,
                     },
                 )
                 logger.info(f"✓ User registered successfully: {email}")
             except Exception as db_error:
                 logger.error(f"Database insert error for {email}: {str(db_error)}")
                 raise
-        
+
         return success({"message": "User registered successfully"})
-    
+
     except Exception as exc:
         logger.error(f"Registration error: {str(exc)}", exc_info=True)
         return error("INTERNAL_ERROR", "An internal server error occurred. Please try again later.", 500)
@@ -327,8 +303,7 @@ async def login(request: LoginRequest) -> JSONResponse:
             logger.warning(f"Invalid email format in login: {email}")
             return error("VALIDATION_ERROR", "Please enter a valid email address.", 400)
 
-        # Note: Password length already validated by Pydantic field_validator
-        # verify_password() will silently return False if > 71 bytes (bcrypt limit)
+        # Password length validated by Pydantic; verify_password rejects >72 UTF-8 bytes
         
         async with engine.begin() as connection:
             result = await connection.execute(

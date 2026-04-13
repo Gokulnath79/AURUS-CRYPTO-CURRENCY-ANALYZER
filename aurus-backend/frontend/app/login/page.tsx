@@ -15,38 +15,37 @@ type ApiResponse = {
   data?: Record<string, unknown> 
 };
 
+function formatValidationDetailItem(err: Record<string, unknown>): string | null {
+  const msg = err.msg;
+  if (typeof msg !== "string") return null;
+  const loc = err.loc;
+  if (Array.isArray(loc) && loc.length > 0) {
+    const tail = loc.filter((x): x is string | number => typeof x === "string" || typeof x === "number");
+    const label = tail.map(String).join(".");
+    return label ? `${label}: ${msg}` : msg;
+  }
+  return msg;
+}
+
 function getErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
   const p = payload as Record<string, unknown>;
-  
-  // Check for message field first (our standard error format)
+
   if (typeof p.message === "string") return p.message;
   if (typeof p.error === "string") return p.error;
-  
-  // Handle detail field - could be string or array
+
   if (p.detail !== undefined) {
-    // If detail is string, use it directly
     if (typeof p.detail === "string") return p.detail;
-    
-    // If detail is array (Pydantic validation error), extract first error message
     if (Array.isArray(p.detail)) {
-      for (const err of p.detail) {
-        if (typeof err === "object" && err !== null) {
-          const errObj = err as Record<string, unknown>;
-          // Try to get the msg field from error object
-          if (typeof errObj.msg === "string") return errObj.msg;
+      for (const item of p.detail) {
+        if (typeof item === "object" && item !== null) {
+          const formatted = formatValidationDetailItem(item as Record<string, unknown>);
+          if (formatted) return formatted;
         }
       }
-      // If we couldn't extract a specific error, join all messages
-      const messages = p.detail
-        .map(err => typeof err === "object" && err !== null && "msg" in err 
-          ? (err as Record<string, unknown>).msg 
-          : String(err))
-        .filter((msg): msg is string => typeof msg === "string" && (msg as string).length > 0);
-      if (messages.length > 0) return messages[0];
     }
   }
-  
+
   return fallback;
 }
 
@@ -56,7 +55,11 @@ function getUtf8ByteLength(str: string): number {
 
 function truncateToMaxBytes(str: string, maxBytes: number): string {
   let result = "";
-  for (const char of str) {
+  const segments =
+    typeof Intl !== "undefined" && Intl.Segmenter
+      ? Array.from(new Intl.Segmenter().segment(str)).map((x) => x.segment)
+      : Array.from(str);
+  for (const char of segments) {
     const test = result + char;
     if (getUtf8ByteLength(test) <= maxBytes) {
       result = test;

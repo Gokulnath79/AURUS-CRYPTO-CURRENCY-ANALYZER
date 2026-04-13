@@ -16,6 +16,7 @@ langchain==0.3.9
 langchain-openai==0.2.10
 python-jose==3.3.0
 passlib[bcrypt]==1.7.4
+bcrypt==3.2.0
 python-dotenv==1.0.1
 orjson==3.10.12
 pytest==8.3.4

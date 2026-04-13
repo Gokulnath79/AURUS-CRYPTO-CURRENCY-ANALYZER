@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Float, Points, PointMaterial } from "@react-three/drei";
 import { useMemo, useRef } from "react";
@@ -32,6 +32,8 @@ function Particles() {
 }
 
 export default function LandingPage() {
+  const router = useRouter();
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#080d14] text-slate-100">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(80,180,255,0.3),transparent_30%),radial-gradient(circle_at_80%_10%,rgba(0,255,170,0.2),transparent_30%),linear-gradient(130deg,#090f1a_0%,#0b1320_45%,#05080e_100%)]" />
@@ -62,24 +64,12 @@ export default function LandingPage() {
             DOGE and more in one dashboard.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/login"
-              className="rounded-xl bg-cyan-400 px-5 py-2 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300"
+            <button
+              onClick={() => router.push("/dashboard")}
+              className="rounded-xl bg-cyan-400 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300"
             >
-              Login
-            </Link>
-            <Link
-              href="/register"
-              className="rounded-xl border border-cyan-200/40 bg-slate-900/40 px-5 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-slate-900/70"
-            >
-              Register
-            </Link>
-            <Link
-              href="/dashboard"
-              className="rounded-xl border border-emerald-200/40 bg-emerald-500/10 px-5 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/20"
-            >
-              Enter Dashboard
-            </Link>
+              Go to Dashboard
+            </button>
           </div>
         </div>
       </div>

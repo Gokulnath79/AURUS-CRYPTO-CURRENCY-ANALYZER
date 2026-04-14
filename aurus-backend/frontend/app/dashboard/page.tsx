@@ -3,6 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Bot, TrendingUp, TrendingDown, Siren, BarChart3, Globe, Users, FileText, Zap } from "lucide-react";
 import { CartesianGrid, Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import dynamic from "next/dynamic";
+
+// Dynamic import of ThreeBackground to avoid SSR issues
+const ThreeBackground = dynamic(() => import("@/components/ThreeBackground"), {
+  ssr: false,
+  loading: () => null,
+});
 
 type PriceResponse = { symbol: string; price: number; updated_at: string; detail?: string };
 type SpreadResponse = { symbol: string; spread: number; updated_at: string; detail?: string };
@@ -478,7 +485,10 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-50">
+    <main className="min-h-screen" style={{ position: "relative", zIndex: 10 }}>
+      {/* 3D Background */}
+      <ThreeBackground coin={symbol} />
+      
       {/* Top Navigation Bar */}
       <nav className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 md:px-8 py-4">

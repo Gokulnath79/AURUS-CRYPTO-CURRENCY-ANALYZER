@@ -8,6 +8,8 @@
   --text-primary: #10151b;
   --text-muted: #4f5a66;
   --panel-border: rgba(13, 31, 45, 0.1);
+  --font-title: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: "SF Mono", Monaco, "Cascadia Code", "Roboto Mono", Consolas, "Courier New", monospace;
 }
 
 * {

@@ -1,20 +1,10 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, Space_Grotesk } from "next/font/google";
 
 import "./globals.css";
 
-const titleFont = Space_Grotesk({
-  subsets: ["latin"],
-  variable: "--font-title",
-  display: "swap"
-});
-
-const bodyFont = IBM_Plex_Mono({
-  subsets: ["latin"],
-  variable: "--font-body",
-  weight: ["400", "500", "600"],
-  display: "swap"
-});
+// Use CSS variables with system fonts instead of external Google Fonts
+const titleFont = { variable: "--font-title" };
+const bodyFont = { variable: "--font-body" };
 
 export const metadata: Metadata = {
   title: "Aurus Live Dashboard",

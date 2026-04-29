@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 
 import { serviceUrl } from "../_lib";
 
@@ -9,8 +9,12 @@ export async function GET() {
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
     return NextResponse.json(
-      { symbols: ["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD", "BNBUSD", "ADAUSD", "DOGEUSD"] },
-      { status: 200 }
+      {
+        status: "error",
+        code: "SYMBOLS_PROXY_FAILED",
+        message: error instanceof Error ? error.message : "Failed to fetch symbols",
+      },
+      { status: 503 }
     );
   }
 }

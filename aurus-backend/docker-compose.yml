@@ -1,42 +1,58 @@
-﻿services:
+services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.1
     container_name: aurus-zookeeper
+    restart: unless-stopped
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-      ZOOKEEPER_SYNC_LIMIT: 2
     ports:
       - "2181:2181"
+    healthcheck:
+      test: ["CMD-SHELL", "zookeeper-shell localhost:2181 ls / > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   kafka:
     image: confluentinc/cp-kafka:7.6.1
     container_name: aurus-kafka
+    restart: unless-stopped
     depends_on:
-      - zookeeper
+      zookeeper:
+        condition: service_healthy
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     ports:
-      - "9092:9092"
+      - "29092:29092"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:29092 --list > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 25s
 
   redis:
     image: redis:7.2-alpine
     container_name: aurus-redis
+    restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   timescaledb:
     image: timescale/timescaledb:2.16.1-pg16
     container_name: aurus-timescaledb
+    restart: unless-stopped
     environment:
       POSTGRES_DB: aurus
       POSTGRES_USER: aurus
@@ -45,13 +61,21 @@
       - "5432:5432"
     volumes:
       - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U aurus -d aurus"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # ---------------- BASE SERVICES ----------------
 
   backend:
     build:
       context: .
       dockerfile: Dockerfile.base
-    image: aurus-base
     container_name: aurus-backend
+    restart: unless-stopped
     env_file:
       - .env
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
@@ -60,40 +84,81 @@
     ports:
       - "8000:8000"
     depends_on:
-      - kafka
-      - redis
-      - timescaledb
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8000/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
-  auth:
-    image: aurus-base
-    container_name: aurus-auth
+  sentiment:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    container_name: aurus-sentiment
+    restart: unless-stopped
     env_file:
       - .env
-    command: uvicorn services.auth.main:app --host 0.0.0.0 --port 8007
+    command: uvicorn services.sentiment.main:app --host 0.0.0.0 --port 8003
     volumes:
       - .:/app
     ports:
-      - "8007:8007"
+      - "8003:8003"
     depends_on:
-      - redis
-      - timescaledb
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8003/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 35s
 
-  ingestion:
-    image: aurus-base
-    container_name: aurus-ingestion
+  ai:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    container_name: aurus-ai
+    restart: unless-stopped
     env_file:
       - .env
-    command: uvicorn services.ingestion.main:app --host 0.0.0.0 --port 8001
+    command: uvicorn services.ai.main:app --host 0.0.0.0 --port 8005
     volumes:
       - .:/app
     ports:
-      - "8001:8001"
+      - "8005:8005"
     depends_on:
-      - kafka
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8005/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 35s
 
   processor:
-    image: aurus-base
+    build:
+      context: .
+      dockerfile: Dockerfile.base
     container_name: aurus-processor
+    restart: unless-stopped
     env_file:
       - .env
     command: uvicorn services.processor.main:app --host 0.0.0.0 --port 8002
@@ -102,35 +167,56 @@
     ports:
       - "8002:8002"
     depends_on:
-      - kafka
-      - redis
-      - timescaledb
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8002/ready', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 15
+      start_period: 40s
 
-  ai:
-    image: aurus-base
-    container_name: aurus-ai
+  ingestion:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    container_name: aurus-ingestion
+    restart: unless-stopped
     env_file:
       - .env
-    command: uvicorn services.ai.main:app --host 0.0.0.0 --port 8005
+    command: uvicorn services.ingestion.main:app --host 0.0.0.0 --port 8001
     volumes:
       - .:/app
     ports:
-      - "8005:8005"
-
-  sentiment:
-    image: aurus-base
-    container_name: aurus-sentiment
-    env_file:
-      - .env
-    command: uvicorn services.sentiment.main:app --host 0.0.0.0 --port 8003
-    volumes:
-      - .:/app
-    ports:
-      - "8003:8003"
+      - "8001:8001"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8001/ready', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 15
+      start_period: 40s
 
   alerts:
-    image: aurus-base
+    build:
+      context: .
+      dockerfile: Dockerfile.base
     container_name: aurus-alerts
+    restart: unless-stopped
     env_file:
       - .env
     command: uvicorn services.alerts.main:app --host 0.0.0.0 --port 8004
@@ -139,22 +225,25 @@
     ports:
       - "8004:8004"
     depends_on:
-      - redis
-
-  alerts-worker:
-    image: aurus-base
-    container_name: aurus-alerts-worker
-    env_file:
-      - .env
-    command: python services/alerts/worker.py
-    volumes:
-      - .:/app
-    depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8004/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 35s
 
   chat:
-    image: aurus-base
+    build:
+      context: .
+      dockerfile: Dockerfile.base
     container_name: aurus-chat
+    restart: unless-stopped
     env_file:
       - .env
     command: uvicorn services.chat.main:app --host 0.0.0.0 --port 8006
@@ -163,20 +252,95 @@
     ports:
       - "8006:8006"
     depends_on:
-      - redis
-      - timescaledb
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8006/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 35s
 
-  frontend:
-    image: node:20-alpine
-    container_name: aurus-frontend
-    working_dir: /app/frontend
-    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3000"
+  auth:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    container_name: aurus-auth
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: uvicorn services.auth.main:app --host 0.0.0.0 --port 8007
     volumes:
       - .:/app
     ports:
+      - "8007:8007"
+    depends_on:
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8007/health', timeout=3).getcode()==200 else sys.exit(1)\"",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 35s
+
+  alerts-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.base
+    container_name: aurus-alerts-worker
+    restart: unless-stopped
+    working_dir: /app
+    env_file:
+      - .env
+    environment:
+      PYTHONPATH: /app
+    command: python -m services.alerts.worker
+    volumes:
+      - .:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+      alerts:
+        condition: service_healthy
+
+  # ---------------- FRONTEND ----------------
+
+  frontend:
+    image: node:20-bullseye
+    container_name: aurus-frontend
+    restart: unless-stopped
+    working_dir: /app/frontend
+    volumes:
+      - ./frontend:/app/frontend
+      - frontend_node_modules:/app/frontend/node_modules
+    environment:
+      NEXT_PUBLIC_API_URL: http://aurus-backend:8000
+      NEXT_BACKEND_API_URL: http://aurus-backend:8000
+      NEXT_SENTIMENT_API_URL: http://aurus-sentiment:8003
+      NEXT_ALERTS_API_URL: http://aurus-alerts:8004
+      NEXT_AI_API_URL: http://aurus-ai:8005
+      NEXT_AUTH_API_URL: http://aurus-auth:8007
+      PORT: "3000"
+    command: sh -c "rm -rf .next && npm install --legacy-peer-deps && npm run build && npm start -- -p 3000"
+    ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   timescaledb_data:
+  frontend_node_modules:

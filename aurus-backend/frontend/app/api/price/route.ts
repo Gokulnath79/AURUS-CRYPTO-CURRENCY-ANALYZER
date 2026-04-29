@@ -1,55 +1,80 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { cachedFetch } from "../../lib/cache";
 import { authHeader, serviceUrl } from "../_lib";
 
-const FALLBACK_PRICES: Record<string, number> = {
-  BTCUSD: 72000.5,
-  ETHUSD: 3850.25,
-  SOLUSD: 145.75,
-  XRPUSD: 2.85,
-  BNBUSD: 625.5,
-  ADAUSD: 1.05,
-  DOGEUSD: 0.38,
-  TRXUSD: 0.22,
-  SHIBUSD: 0.000035,
-  USDTUSD: 1.0,
-  USDCUSD: 1.0,
-  BDXUSD: 0.15,
-};
-
-function createFallbackResponse(symbol: string) {
-  return {
-    symbol,
-    price: FALLBACK_PRICES[symbol] ?? 50000.0,
-    price_type: "volume_weighted_price",
-    updated_at: new Date().toISOString(),
-  };
-}
-
-function withTimeout(promise: Promise<Response>, ms: number = 5000): Promise<Response> {
-  return Promise.race([
-    promise,
-    new Promise<Response>((_, reject) =>
-      setTimeout(() => reject(new Error("Request timeout")), ms)
-    ),
-  ]);
+async function safeFetch(url: string, headers?: HeadersInit): Promise<Response> {
+  const res = await fetch(url, { cache: "no-store", headers });
+  if (res.status === 429) {
+    await new Promise((r) => setTimeout(r, 1000));
+    return fetch(url, { cache: "no-store", headers });
+  }
+  return res;
 }
 
 export async function GET(request: NextRequest) {
-  const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTCUSD";
+  const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTC";
+  const currency = (request.nextUrl.searchParams.get("currency") ?? "USD").toLowerCase();
   const auth = request.headers.get("authorization");
+  const nowIso = new Date().toISOString();
+
   try {
-    const response = await withTimeout(
-      fetch(`${serviceUrl("backend")}/price?symbol=${encodeURIComponent(symbol)}`, {
-        cache: "no-store",
-        headers: authHeader(auth),
-      })
+    const data = await cachedFetch(
+      `price-${symbol}-${currency}`,
+      async () => {
+        const response = await safeFetch(
+          `${serviceUrl("backend")}/api/price?symbol=${encodeURIComponent(symbol)}&currency=${encodeURIComponent(currency)}`,
+          authHeader(auth)
+        );
+
+        const json = await response.json();
+        if (!response.ok) {
+          throw new Error(json?.detail || json?.message || "Price request failed");
+        }
+
+        return json;
+      },
+      5000
     );
-    const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+
+    return NextResponse.json(data, { status: 200 });
   } catch (error) {
-    // Return fallback data on any error (timeout, network issue, etc.)
-    console.warn(`Price fetch failed for ${symbol}, returning fallback:`, error);
-    return NextResponse.json(createFallbackResponse(symbol), { status: 200 });
+    try {
+      const marketResponse = await safeFetch(
+        `${serviceUrl("backend")}/api/market?symbol=${encodeURIComponent(symbol)}&currency=${encodeURIComponent(currency)}&days=1`,
+        authHeader(auth)
+      );
+      const marketJson = await marketResponse.json();
+      const fallbackPrice =
+        typeof marketJson?.price === "number"
+          ? marketJson.price
+          : Array.isArray(marketJson?.prices) && marketJson.prices.length > 0
+          ? marketJson.prices[marketJson.prices.length - 1]?.price
+          : null;
+
+      return NextResponse.json(
+        {
+          symbol,
+          currency,
+          price: typeof fallbackPrice === "number" ? fallbackPrice : null,
+          updated_at: nowIso,
+          source: "market_fallback",
+          degraded: true,
+        },
+        { status: 200 }
+      );
+    } catch {
+      return NextResponse.json(
+        {
+          symbol,
+          currency,
+          price: null,
+          updated_at: nowIso,
+          source: "degraded_fallback",
+          degraded: true,
+        },
+        { status: 200 }
+      );
+    }
   }
 }

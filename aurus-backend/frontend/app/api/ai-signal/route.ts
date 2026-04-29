@@ -1,56 +1,76 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 
 import { serviceUrl } from "../_lib";
-
-function createFallbackResponse() {
-  return {
-    signal: "neutral",
-    confidence: 0.55,
-    reason: "Insufficient market data for reliable signal",
-    updated_at: new Date().toISOString(),
-  };
-}
 
 function withTimeout(promise: Promise<Response>, ms: number = 5000): Promise<Response> {
   return Promise.race([
     promise,
-    new Promise<Response>((_, reject) =>
-      setTimeout(() => reject(new Error("Request timeout")), ms)
-    ),
+    new Promise<Response>((_, reject) => setTimeout(() => reject(new Error("Request timeout")), ms)),
   ]);
 }
 
 export async function GET(request: NextRequest) {
   const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTCUSD";
+
   try {
     const response = await withTimeout(
       fetch(`${serviceUrl("ai")}/ai/signal?symbol=${encodeURIComponent(symbol)}`, {
         cache: "no-store",
       })
     );
-    const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok || !data || typeof data !== "object") {
+      return NextResponse.json(
+        {
+          signal: "neutral",
+          confidence: 50,
+          probabilities: { bullish: 0.33, bearish: 0.33, neutral: 0.34 },
+        },
+        { status: 200 }
+      );
+    }
+
+    return NextResponse.json(data, { status: 200 });
   } catch (error) {
-    // Return fallback data on any error
-    console.warn(`AI signal fetch failed for ${symbol}, returning fallback:`, error);
-    return NextResponse.json(createFallbackResponse(), { status: 200 });
+    return NextResponse.json(
+      {
+        signal: "neutral",
+        confidence: 50,
+        probabilities: { bullish: 0.33, bearish: 0.33, neutral: 0.34 },
+      },
+      { status: 200 }
+    );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const response = await fetch(`${serviceUrl("ai")}/ai/signal`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
+    const response = await withTimeout(
+      fetch(`${serviceUrl("ai")}/ai/signal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      })
+    );
+
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
     return NextResponse.json(
-      { detail: `Unable to fetch AI signal: ${error instanceof Error ? error.message : "unknown"}` },
+      {
+        status: "error",
+        code: "AI_PROXY_FAILED",
+        message: error instanceof Error ? error.message : "Failed to fetch AI signal",
+      },
       { status: 503 }
     );
   }

@@ -34,12 +34,7 @@ class IngestionService:
         }
 
     async def start(self) -> None:
-        self.producer = AIOKafkaProducer(
-            bootstrap_servers=settings.kafka_bootstrap_servers,
-            client_id=settings.kafka_client_id,
-            value_serializer=lambda payload: orjson.dumps(payload),
-        )
-        await self.producer.start()
+        await self._start_producer_with_retry()
         self.tasks = [
             asyncio.create_task(self._binance_loop(), name="ingest-binance"),
             asyncio.create_task(self._coinbase_loop(), name="ingest-coinbase"),
@@ -47,6 +42,44 @@ class IngestionService:
             asyncio.create_task(self._okx_loop(), name="ingest-okx"),
         ]
         logger.info("ingestion service started")
+
+    async def _start_producer_with_retry(self) -> None:
+        attempt = 0
+        delay_seconds = 1.0
+        while not self.shutdown_event.is_set():
+            attempt += 1
+            producer = AIOKafkaProducer(
+                bootstrap_servers=settings.kafka_bootstrap_servers,
+                client_id=settings.kafka_client_id,
+                value_serializer=lambda payload: orjson.dumps(payload),
+            )
+            try:
+                logger.info(
+                    "starting kafka producer (attempt=%d, bootstrap=%s)",
+                    attempt,
+                    settings.kafka_bootstrap_servers,
+                )
+                await producer.start()
+                self.producer = producer
+                logger.info("kafka producer connected on attempt %d", attempt)
+                return
+            except asyncio.CancelledError:
+                with suppress(Exception):
+                    await producer.stop()
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "kafka producer bootstrap failed (attempt=%d): %s; retrying in %.1fs",
+                    attempt,
+                    exc,
+                    delay_seconds,
+                )
+                with suppress(Exception):
+                    await producer.stop()
+                await asyncio.sleep(delay_seconds)
+                delay_seconds = min(delay_seconds * 2.0, 30.0)
+
+        raise RuntimeError("ingestion startup canceled before kafka producer connected")
 
     async def stop(self) -> None:
         self.shutdown_event.set()

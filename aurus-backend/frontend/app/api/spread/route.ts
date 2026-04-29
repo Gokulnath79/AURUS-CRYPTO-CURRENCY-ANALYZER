@@ -1,40 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { cachedFetch } from "../../lib/cache";
 import { authHeader, serviceUrl } from "../_lib";
 
-function createFallbackResponse(symbol: string) {
-  return {
-    symbol,
-    spread: 25.0,
-    spread_type: "cross_exchange_spread",
-    updated_at: new Date().toISOString(),
-  };
-}
-
-function withTimeout(promise: Promise<Response>, ms: number = 5000): Promise<Response> {
-  return Promise.race([
-    promise,
-    new Promise<Response>((_, reject) =>
-      setTimeout(() => reject(new Error("Request timeout")), ms)
-    ),
-  ]);
+async function safeFetch(url: string, headers?: HeadersInit): Promise<Response> {
+  const res = await fetch(url, { cache: "no-store", headers });
+  if (res.status === 429) {
+    await new Promise((r) => setTimeout(r, 1000));
+    return fetch(url, { cache: "no-store", headers });
+  }
+  return res;
 }
 
 export async function GET(request: NextRequest) {
   const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTCUSD";
   const auth = request.headers.get("authorization");
+
   try {
-    const response = await withTimeout(
-      fetch(`${serviceUrl("backend")}/spread?symbol=${encodeURIComponent(symbol)}`, {
-        cache: "no-store",
-        headers: authHeader(auth),
-      })
+    const data = await cachedFetch(
+      `spread-${symbol}`,
+      async () => {
+        const response = await safeFetch(
+          `${serviceUrl("backend")}/api/spread?symbol=${encodeURIComponent(symbol)}`,
+          authHeader(auth)
+        );
+        const json = await response.json();
+        if (!response.ok) {
+          throw new Error(json?.detail || json?.message || "Spread request failed");
+        }
+        return json;
+      },
+      10000
     );
-    const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+
+    return NextResponse.json(data, { status: 200 });
   } catch (error) {
-    // Return fallback data on any error
-    console.warn(`Spread fetch failed for ${symbol}, returning fallback:`, error);
-    return NextResponse.json(createFallbackResponse(symbol), { status: 200 });
+    return NextResponse.json(
+      {
+        symbol,
+        spread: 0,
+        spread_type: "cross_exchange_spread",
+        updated_at: new Date().toISOString(),
+        source: "fallback",
+      },
+      { status: 200 }
+    );
   }
 }

@@ -1,648 +1,530 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Bot, TrendingUp, TrendingDown, Siren, BarChart3, Globe, Users, FileText, Zap } from "lucide-react";
-import { CartesianGrid, Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
+import useSWR from "swr";
 
-// Dynamic import of ThreeBackground to avoid SSR issues
+import ErrorBoundary from "@/components/ErrorBoundary";
+import { fetchJsonSafe } from "../lib/fetch-safe";
+import { useTheme } from "../theme-provider";
+
 const ThreeBackground = dynamic(() => import("@/components/ThreeBackground"), {
   ssr: false,
   loading: () => null,
 });
 
-type PriceResponse = { symbol: string; price: number; updated_at: string; detail?: string };
-type SpreadResponse = { symbol: string; spread: number; updated_at: string; detail?: string };
+const CandlestickChart = dynamic(() => import("@/components/CandlestickChart"), {
+  ssr: false,
+  loading: () => <div className="h-[340px] w-full animate-pulse rounded-lg bg-slate-700/50" />,
+});
+
+type CoinCode = "BTC" | "ETH" | "USDT" | "SOL" | "XRP" | "BNB" | "USDC" | "ADA" | "DOGE" | "TRX" | "SHIB" | "BDX";
+type Timeframe = "24H" | "7D" | "30D" | "90D" | "1Y";
+type Currency = "USD" | "INR" | "EUR" | "GBP" | "JPY" | "AED";
+
+type PricePoint = { timestamp: number; time: number; price: number };
+type PriceResponse = { symbol?: string; price?: number; currency?: string; updated_at?: string; source?: string };
+type MarketResponse = {
+  symbol?: string;
+  currency?: string;
+  days?: string;
+  price?: number;
+  updated_at?: string;
+  market_cap?: number;
+  volume_24h?: number;
+  high_24h?: number;
+  low_24h?: number;
+  prices?: PricePoint[];
+  source?: string;
+};
 type SentimentResponse = {
-  signal: "bullish" | "bearish" | "neutral";
-  fear_greed_index: number;
-  counts: { bullish: number; bearish: number; neutral: number };
-  processed_messages: number;
-  detail?: string;
+  signal?: "bullish" | "bearish" | "neutral";
+  fear_greed_index?: number;
+  counts?: { bullish?: number; bearish?: number; neutral?: number };
 };
-type AiSignalResponse = { signal: "bullish" | "bearish" | "neutral"; confidence: number; detail?: string };
-type HistoryPoint = { t: string; price: number; time: string };
-type TabType = "overview" | "markets" | "news" | "holders" | "about";
-type TimeframeType = "24H" | "7D" | "1M" | "1Y" | "ALL";
+type AiSignalResponse = { signal?: "bullish" | "bearish" | "neutral"; confidence?: number };
 
-const COIN_NAMES: Record<string, { name: string; symbol: string }> = {
-  BTCUSD: { name: "Bitcoin", symbol: "BTC" },
-  ETHUSD: { name: "Ethereum", symbol: "ETH" },
-  SOLUSD: { name: "Solana", symbol: "SOL" },
-  XRPUSD: { name: "Ripple", symbol: "XRP" },
-  BNBUSD: { name: "Binance Coin", symbol: "BNB" },
-  ADAUSD: { name: "Cardano", symbol: "ADA" },
-  DOGEUSD: { name: "Dogecoin", symbol: "DOGE" },
-  TRXUSD: { name: "TRON", symbol: "TRX" },
-  SHIBUSD: { name: "Shiba Inu", symbol: "SHIB" },
-  USDTUSD: { name: "Tether", symbol: "USDT" },
-  USDCUSD: { name: "USD Coin", symbol: "USDC" },
-  BDXUSD: { name: "Beldex", symbol: "BDX" },
-};
+const COINS: Array<{ symbol: CoinCode; name: string }> = [
+  { symbol: "BTC", name: "Bitcoin" },
+  { symbol: "ETH", name: "Ethereum" },
+  { symbol: "USDT", name: "Tether" },
+  { symbol: "SOL", name: "Solana" },
+  { symbol: "XRP", name: "XRP" },
+  { symbol: "BNB", name: "BNB" },
+  { symbol: "USDC", name: "USD Coin" },
+  { symbol: "ADA", name: "Cardano" },
+  { symbol: "DOGE", name: "Dogecoin" },
+  { symbol: "TRX", name: "TRON" },
+  { symbol: "SHIB", name: "Shiba Inu" },
+  { symbol: "BDX", name: "Beldex" },
+];
 
-// Mock market data per coin
-const MOCK_MARKET_DATA: Record<string, { marketCap: number; volume24h: number; fdv: number; circulatingSupply: number; totalSupply: number }> = {
-  BTCUSD: { marketCap: 1800000000000, volume24h: 45000000000, fdv: 1800000000000, circulatingSupply: 21000000, totalSupply: 21000000 },
-  ETHUSD: { marketCap: 250000000000, volume24h: 18000000000, fdv: 250000000000, circulatingSupply: 120000000, totalSupply: 120000000 },
-  SOLUSD: { marketCap: 85000000000, volume24h: 4500000000, fdv: 85000000000, circulatingSupply: 580000000, totalSupply: 600000000 },
-  USDTUSD: { marketCap: 115000000000, volume24h: 85000000000, fdv: 115000000000, circulatingSupply: 115000000000, totalSupply: 115000000000 },
-  XRPUSD: { marketCap: 180000000000, volume24h: 3500000000, fdv: 180000000000, circulatingSupply: 53000000000, totalSupply: 99000000000 },
-  BNBUSD: { marketCap: 95000000000, volume24h: 1800000000, fdv: 95000000000, circulatingSupply: 600000000, totalSupply: 1000000000 },
-  ADAUSD: { marketCap: 28000000000, volume24h: 800000000, fdv: 28000000000, circulatingSupply: 33000000000, totalSupply: 45000000000 },
-  USDCUSD: { marketCap: 42000000000, volume24h: 9000000000, fdv: 42000000000, circulatingSupply: 42000000000, totalSupply: 42000000000 },
-  DOGEUSD: { marketCap: 40000000000, volume24h: 1200000000, fdv: 40000000000, circulatingSupply: 140000000000, totalSupply: 140000000000 },
-  TRXUSD: { marketCap: 15000000000, volume24h: 650000000, fdv: 15000000000, circulatingSupply: 88000000000, totalSupply: 101000000000 },
-  SHIBUSD: { marketCap: 18000000000, volume24h: 500000000, fdv: 18000000000, circulatingSupply: 589000000000000, totalSupply: 589000000000000 },
-  BDXUSD: { marketCap: 8000000, volume24h: 50000, fdv: 8000000, circulatingSupply: 50000000, totalSupply: 100000000 },
+const TIMEFRAMES: Timeframe[] = ["24H", "7D", "30D", "90D", "1Y"];
+const CURRENCIES: Currency[] = ["USD", "INR", "EUR", "GBP", "JPY", "AED"];
+
+const priceSwrOptions = {
+  refreshInterval: 10000,
+  revalidateOnFocus: false,
+  dedupingInterval: 5000,
+  keepPreviousData: true,
 };
 
-function AdvancedPriceChart({ data, isLoading, priceChange }: { data: HistoryPoint[]; isLoading: boolean; priceChange: number }) {
-  const isPositive = priceChange >= 0;
-  
-  // Ensure we have valid data with fallback
-  const chartData = useMemo(() => {
-    if (!data || data.length === 0) {
-      // Return fallback data if empty
-      const now = new Date();
-      return [
-        { time: "00:00", price: 72000, t: new Date(now.getTime() - 12 * 60000).toISOString() },
-        { time: "00:15", price: 72100, t: new Date(now.getTime() - 9 * 60000).toISOString() },
-        { time: "00:30", price: 72050, t: new Date(now.getTime() - 6 * 60000).toISOString() },
-        { time: "00:45", price: 72150, t: new Date(now.getTime() - 3 * 60000).toISOString() },
-        { time: "01:00", price: 72075, t: now.toISOString() },
-      ];
-    }
-    return data;
-  }, [data]);
+const marketSwrOptions = {
+  refreshInterval: 60000,
+  revalidateOnFocus: false,
+  dedupingInterval: 10000,
+  keepPreviousData: true,
+};
 
-  if (isLoading && chartData.length === 0) {
-    return <div className="h-96 bg-gradient-to-b from-slate-50 to-slate-100 rounded-lg animate-pulse" />;
+const slowSwrOptions = {
+  refreshInterval: 30000,
+  revalidateOnFocus: false,
+  dedupingInterval: 10000,
+  keepPreviousData: true,
+};
+
+function useDebouncedValue<T>(value: T, delay = 150): T {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(id);
+  }, [value, delay]);
+
+  return debounced;
+}
+
+function unwrapData<T>(input: unknown): T | null {
+  if (!input || typeof input !== "object") return null;
+  const root = input as Record<string, unknown>;
+  if (root.data && typeof root.data === "object") return root.data as T;
+  return input as T;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
   }
+  return null;
+}
 
+function money(value: number | null | undefined, currency: Currency): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "N/A";
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+    maximumFractionDigits: value < 1 ? 6 : 2,
+  }).format(value);
+}
+
+function moneyCompact(value: number | null | undefined, currency: Currency): string {
+  if (typeof value !== "number" || Number.isNaN(value)) return "N/A";
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency,
+    notation: "compact",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function Skeleton({ className }: { className: string }) {
+  return <div className={`animate-pulse rounded-lg bg-slate-700/50 ${className}`} />;
+}
+
+function Card({
+  title,
+  value,
+  hint,
+  loading,
+  isDark,
+}: {
+  title: string;
+  value: string;
+  hint?: string;
+  loading?: boolean;
+  isDark: boolean;
+}) {
   return (
-    <ResponsiveContainer width="100%" height={400}>
-      <AreaChart
-        data={chartData || []}
-        margin={{ top: 10, right: 30, left: 0, bottom: 10 }}
-      >
-        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-        <XAxis
-          dataKey="time"
-          tick={{ fontSize: 12, fill: "#64748b" }}
-          tickLine={{ stroke: "#e2e8f0" }}
-          height={30}
-        />
-        <YAxis
-          domain={["auto", "auto"]}
-          tick={{ fontSize: 12, fill: "#64748b" }}
-          tickLine={{ stroke: "#e2e8f0" }}
-          width={60}
-        />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "#1e293b",
-            border: "1px solid #475569",
-            borderRadius: "8px",
-            padding: "8px 12px",
-          }}
-          labelStyle={{ color: "#f1f5f9" }}
-          formatter={(value: number) => [
-            `$${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
-            "Price",
-          ]}
-          labelFormatter={(label: string) => `${label}`}
-        />
-        <Area
-          type="monotone"
-          dataKey="price"
-          stroke={isPositive ? "#10b981" : "#ef4444"}
-          strokeWidth={2.5}
-          fill={isPositive ? "#10b98120" : "#ef444420"}
-          fillOpacity={0.3}
-          isAnimationActive={true}
-        />
-      </AreaChart>
-    </ResponsiveContainer>
-  );
-}
-
-function Skeleton({ className }: { className?: string }) {
-  return <div className={`animate-pulse bg-slate-300 rounded ${className}`} />;
-}
-
-function formatNumber(num: number | undefined): string {
-  if (!num) return "—";
-  if (num >= 1e12) return `$${(num / 1e12).toFixed(2)}T`;
-  if (num >= 1e9) return `$${(num / 1e9).toFixed(2)}B`;
-  if (num >= 1e6) return `$${(num / 1e6).toFixed(2)}M`;
-  if (num >= 1e3) return `$${(num / 1e3).toFixed(2)}K`;
-  return `$${num.toFixed(2)}`;
-}
-
-function formatSupply(num: number | undefined): string {
-  if (!num) return "—";
-  if (num >= 1e12) return `${(num / 1e12).toFixed(2)}T`;
-  if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
-  if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
-  if (num >= 1e3) return `${(num / 1e3).toFixed(2)}K`;
-  return num.toFixed(0);
-}
-
-// Left Panel - Coin Info
-function LeftPanel({ symbol, price, sentiment, timeframe24hChange }: { symbol: string; price: PriceResponse | null; sentiment: SentimentResponse | null; timeframe24hChange: number }) {
-  const marketData = MOCK_MARKET_DATA[symbol] || MOCK_MARKET_DATA.BTCUSD;
-  const coinInfo = COIN_NAMES[symbol] || { name: "Unknown", symbol: "???" };
-  const isPositive = timeframe24hChange >= 0;
-
-  return (
-    <div className="space-y-4">
-      {/* Coin Header */}
-      <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-xl p-6 border border-slate-200">
-        <div className="flex items-start justify-between mb-4">
-          <div>
-            <h2 className="text-3xl font-bold text-slate-900">{coinInfo.name}</h2>
-            <p className="text-lg text-slate-600 mt-1">{coinInfo.symbol}</p>
-          </div>
-          <div className={`px-3 py-1 rounded-full text-sm font-semibold ${isPositive ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-            {isPositive ? <TrendingUp className="inline h-4 w-4 mr-1" /> : <TrendingDown className="inline h-4 w-4 mr-1" />}
-            {isPositive ? "+" : ""}{timeframe24hChange.toFixed(2)}%
-          </div>
-        </div>
-
-        <div className="text-4xl font-bold text-slate-900 mb-2">
-          {price ? `$${price.price.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : "—"}
-        </div>
-
-        <div className="text-sm text-slate-600">Updated: {price ? new Date(price.updated_at).toLocaleTimeString() : "—"}</div>
-      </div>
-
-      {/* Market Data Cards */}
-      <div className="space-y-3">
-        <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">Market Data</h3>
-
-        <div className="bg-white rounded-lg p-4 border border-slate-200 hover:border-slate-300 transition">
-          <p className="text-xs text-slate-600 mb-1">Market Cap</p>
-          <p className="text-xl font-semibold text-slate-900">{formatNumber(marketData.marketCap)}</p>
-        </div>
-
-        <div className="bg-white rounded-lg p-4 border border-slate-200 hover:border-slate-300 transition">
-          <p className="text-xs text-slate-600 mb-1">24h Volume</p>
-          <p className="text-xl font-semibold text-slate-900">{formatNumber(marketData.volume24h)}</p>
-        </div>
-
-        <div className="bg-white rounded-lg p-4 border border-slate-200 hover:border-slate-300 transition">
-          <p className="text-xs text-slate-600 mb-1">Fully Diluted Valuation</p>
-          <p className="text-xl font-semibold text-slate-900">{formatNumber(marketData.fdv)}</p>
-        </div>
-
-        <div className="bg-white rounded-lg p-4 border border-slate-200 hover:border-slate-300 transition">
-          <p className="text-xs text-slate-600 mb-1">Circulating Supply</p>
-          <p className="text-xl font-semibold text-slate-900">{formatSupply(marketData.circulatingSupply)}</p>
-          <p className="text-xs text-slate-500 mt-1">{coinInfo.symbol}</p>
-        </div>
-
-        <div className="bg-white rounded-lg p-4 border border-slate-200 hover:border-slate-300 transition">
-          <p className="text-xs text-slate-600 mb-1">Total Supply</p>
-          <p className="text-xl font-semibold text-slate-900">{formatSupply(marketData.totalSupply)}</p>
-          <p className="text-xs text-slate-500 mt-1">{coinInfo.symbol}</p>
-        </div>
-      </div>
+    <div
+      className={`rounded-xl border p-4 backdrop-blur-sm transition-all duration-300 ${
+        isDark ? "border-slate-700 bg-slate-900/70" : "border-slate-200 bg-white/75"
+      }`}
+    >
+      <p className={`text-xs uppercase tracking-wide ${isDark ? "text-slate-400" : "text-slate-600"}`}>{title}</p>
+      {loading && (value === "N/A" || value === "--") ? (
+        <Skeleton className="mt-2 h-7 w-32" />
+      ) : (
+        <p className={`mt-2 text-xl font-semibold ${isDark ? "text-slate-100" : "text-slate-900"}`}>{value}</p>
+      )}
+      {hint ? <p className={`mt-1 text-xs ${isDark ? "text-slate-500" : "text-slate-600"}`}>{hint}</p> : null}
     </div>
   );
 }
-
-// Right Panel - Sentiment & Signals
-function RightPanel({ sentiment, aiSignal, spread }: { sentiment: SentimentResponse | null; aiSignal: AiSignalResponse | null; spread: SpreadResponse | null }) {
-  const badgeClass = (signal: string | undefined) => {
-    switch (signal) {
-      case "bullish": return "bg-emerald-100 text-emerald-700 border-emerald-200";
-      case "bearish": return "bg-rose-100 text-rose-700 border-rose-200";
-      default: return "bg-slate-100 text-slate-700 border-slate-200";
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* AI Signal */}
-      <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-xl p-6 border border-slate-200">
-        <div className="flex items-center gap-2 mb-3">
-          <Zap className="h-5 w-5 text-slate-700" />
-          <h3 className="font-semibold text-slate-900">AI Signal</h3>
-        </div>
-        <div className="mb-3">
-          <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full border ${badgeClass(aiSignal?.signal)}`}>
-            <Bot className="h-4 w-4" />
-            <span className="font-semibold text-sm">{aiSignal?.signal?.toUpperCase() || "NEUTRAL"}</span>
-          </div>
-        </div>
-        <div className="text-sm text-slate-600">
-          Confidence: <span className="font-semibold text-slate-900">{aiSignal?.confidence.toFixed(1)}%</span>
-        </div>
-      </div>
-
-      {/* Sentiment */}
-      <div className="bg-white rounded-xl p-6 border border-slate-200">
-        <div className="flex items-center gap-2 mb-4">
-          <Siren className="h-5 w-5 text-slate-700" />
-          <h3 className="font-semibold text-slate-900">Sentiment Overview</h3>
-        </div>
-
-        <div className="space-y-3">
-          <div>
-            <div className="flex justify-between items-center mb-2">
-              <span className="text-sm text-slate-600">Fear & Greed Index</span>
-              <span className="text-lg font-bold text-slate-900">{sentiment?.fear_greed_index ?? "—"}</span>
-            </div>
-            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400 transition-all duration-300"
-                style={{ width: `${Math.max(0, Math.min(100, sentiment?.fear_greed_index ?? 0))}%` }}
-              />
-            </div>
-          </div>
-
-          {sentiment && (
-            <>
-              <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t">
-                <div>
-                  <p className="text-xs text-slate-600">Bullish</p>
-                  <p className="text-lg font-semibold text-emerald-600">{sentiment.counts.bullish}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-600">Neutral</p>
-                  <p className="text-lg font-semibold text-slate-600">{sentiment.counts.neutral}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-600">Bearish</p>
-                  <p className="text-lg font-semibold text-rose-600">{sentiment.counts.bearish}</p>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Spread */}
-      <div className="bg-white rounded-xl p-6 border border-slate-200">
-        <div className="flex items-center gap-2 mb-3">
-          <BarChart3 className="h-5 w-5 text-slate-700" />
-          <h3 className="font-semibold text-slate-900">Spread</h3>
-        </div>
-        <div className="text-3xl font-bold text-slate-900">{spread?.spread.toFixed(2) ?? "—"}</div>
-        <p className="text-xs text-slate-600 mt-2">Basis Points (BPS)</p>
-      </div>
-    </div>
-  );
-}
-
-// Tab Navigation
-function TabNav({ activeTab, setActiveTab }: { activeTab: TabType; setActiveTab: (tab: TabType) => void }) {
-  const tabs: { id: TabType; label: string; icon: typeof Globe }[] = [
-    { id: "overview", label: "Overview", icon: Globe },
-    { id: "markets", label: "Markets", icon: BarChart3 },
-    { id: "news", label: "News", icon: FileText },
-    { id: "holders", label: "Holders", icon: Users },
-    { id: "about", label: "About", icon: Globe },
-  ];
-
-  return (
-    <div className="flex gap-1 border-b border-slate-200 mb-6">
-      {tabs.map((tab) => {
-        const Icon = tab.icon;
-        const isActive = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 font-medium text-sm transition border-b-2 ${
-              isActive
-                ? "border-blue-500 text-blue-600"
-                : "border-transparent text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {tab.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// Timeframe Selector
-function TimeframeSelector({ activeTimeframe, setActiveTimeframe }: { activeTimeframe: TimeframeType; setActiveTimeframe: (tf: TimeframeType) => void }) {
-  const timeframes: TimeframeType[] = ["24H", "7D", "1M", "1Y", "ALL"];
-
-  return (
-    <div className="flex gap-2">
-      {timeframes.map((tf) => (
-        <button
-          key={tf}
-          onClick={() => setActiveTimeframe(tf)}
-          className={`px-3 py-1.5 rounded-lg font-medium text-sm transition ${
-            activeTimeframe === tf
-              ? "bg-blue-500 text-white"
-              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-          }`}
-        >
-          {tf}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const COINS = Object.keys(COIN_NAMES);
 
 export default function DashboardPage() {
-  const [mounted, setMounted] = useState(false);
-  const [symbol, setSymbol] = useState("BTCUSD");
-  const [activeTab, setActiveTab] = useState<TabType>("overview");
-  const [activeTimeframe, setActiveTimeframe] = useState<TimeframeType>("24H");
-  const [price, setPrice] = useState<PriceResponse | null>(null);
-  const [spread, setSpread] = useState<SpreadResponse | null>(null);
-  const [sentiment, setSentiment] = useState<SentimentResponse | null>(null);
-  const [aiSignal, setAiSignal] = useState<AiSignalResponse | null>(null);
-  const [history, setHistory] = useState<HistoryPoint[]>([]);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [isFetching, setIsFetching] = useState(false);
+  const [symbol, setSymbol] = useState<CoinCode>("BTC");
+  const [timeframe, setTimeframe] = useState<Timeframe>("24H");
+  const [currency, setCurrency] = useState<Currency>("USD");
+  const [, startTransition] = useTransition();
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === "dark";
+
+  const debouncedSymbol = useDebouncedValue(symbol, 150);
+  const debouncedCurrency = useDebouncedValue(currency, 150);
+  const marketKey = `${debouncedSymbol}:${debouncedCurrency}:${timeframe}`;
+  const priceKey = `${debouncedSymbol}:${debouncedCurrency}`;
+  const [secondaryReady, setSecondaryReady] = useState(true);
+  const [cachedPriceByKey, setCachedPriceByKey] = useState<Record<string, PriceResponse>>({});
+  const [cachedMarketByKey, setCachedMarketByKey] = useState<Record<string, MarketResponse>>({});
+  const [chartCacheByKey, setChartCacheByKey] = useState<Record<string, PricePoint[]>>({});
+  const [lastVisibleChartData, setLastVisibleChartData] = useState<PricePoint[]>([]);
+  const [lastSentiment, setLastSentiment] = useState<SentimentResponse | null>(null);
+  const [lastAiSignal, setLastAiSignal] = useState<AiSignalResponse | null>(null);
 
   useEffect(() => {
-    setMounted(true);
+    setSecondaryReady(false);
+    const id = setTimeout(() => setSecondaryReady(true), 350);
+    return () => clearTimeout(id);
+  }, [debouncedSymbol]);
+
+  const onSymbolChange = useCallback((e: ChangeEvent<HTMLSelectElement>) => {
+    const next = e.target.value as CoinCode;
+    startTransition(() => setSymbol(next));
   }, []);
 
-  // Fetch data on mount and symbol change
+  const onCurrencyChange = useCallback((e: ChangeEvent<HTMLSelectElement>) => {
+    const next = e.target.value as Currency;
+    startTransition(() => setCurrency(next));
+  }, []);
+
+  const onTimeframeClick = useCallback((tf: Timeframe) => {
+    startTransition(() => setTimeframe(tf));
+  }, []);
+
+  const { data: priceRaw, isLoading: priceLoading } = useSWR(
+    `/api/price?symbol=${encodeURIComponent(debouncedSymbol)}&currency=${encodeURIComponent(debouncedCurrency)}`,
+    (url: string) => fetchJsonSafe<unknown>(url),
+    priceSwrOptions
+  );
+
+  const { data: marketRaw, isLoading: marketLoading } = useSWR(
+    `/api/market?symbol=${encodeURIComponent(debouncedSymbol)}&timeframe=${encodeURIComponent(timeframe)}&currency=${encodeURIComponent(
+      debouncedCurrency
+    )}`,
+    (url: string) => fetchJsonSafe<unknown>(url),
+    marketSwrOptions
+  );
+
+  const { data: sentimentRaw, isLoading: sentimentLoading } = useSWR(
+    secondaryReady ? `/api/sentiment?symbol=${encodeURIComponent(`${debouncedSymbol}USD`)}` : null,
+    (url: string) => fetchJsonSafe<unknown>(url),
+    slowSwrOptions
+  );
+
+  const { data: aiRaw, isLoading: aiLoading } = useSWR(
+    secondaryReady ? `/api/ai-signal?symbol=${encodeURIComponent(`${debouncedSymbol}USD`)}` : null,
+    (url: string) => fetchJsonSafe<unknown>(url),
+    slowSwrOptions
+  );
+
+  const incomingPrice = useMemo(() => unwrapData<PriceResponse>(priceRaw), [priceRaw]);
+  const incomingMarket = useMemo(() => unwrapData<MarketResponse>(marketRaw), [marketRaw]);
+  const incomingSentiment = useMemo(() => unwrapData<SentimentResponse>(sentimentRaw), [sentimentRaw]);
+  const incomingAiSignal = useMemo(() => unwrapData<AiSignalResponse>(aiRaw), [aiRaw]);
+
   useEffect(() => {
-    if (!mounted) return;
-
-    let active = true;
-
-    const fetchWithTimeout = (url: string, timeout: number = 5000) => {
-      return Promise.race([
-        fetch(url),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Request timeout")), timeout)
-        ),
-      ]);
-    };
-
-    const loadData = async () => {
-      setIsFetching(true);
-      try {
-        const results = await Promise.allSettled([
-          fetchWithTimeout(`/api/price?symbol=${encodeURIComponent(symbol)}`),
-          fetchWithTimeout(`/api/spread?symbol=${encodeURIComponent(symbol)}`),
-          fetchWithTimeout(`/api/sentiment?symbol=${encodeURIComponent(symbol)}`),
-          fetchWithTimeout(`/api/ai-signal?symbol=${encodeURIComponent(symbol)}`),
-        ]);
-
-        if (!active) return;
-
-        if (results[0].status === "fulfilled") {
-          try {
-            const priceJson = (await results[0].value.json()) as PriceResponse;
-            if (priceJson.price !== undefined) {
-              setPrice(priceJson);
-              const timeStr = new Date(priceJson.updated_at).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              });
-              setHistory((prev) =>
-                [
-                  ...prev,
-                  {
-                    t: priceJson.updated_at || new Date().toISOString(),
-                    price: priceJson.price,
-                    time: timeStr,
-                  },
-                ].slice(-180)
-              );
-            }
-          } catch (e) {
-            console.warn("Failed to parse price response:", e);
-          }
-        }
-
-        if (results[1].status === "fulfilled") {
-          try {
-            const spreadJson = (await results[1].value.json()) as SpreadResponse;
-            if (spreadJson.spread !== undefined) setSpread(spreadJson);
-          } catch (e) {
-            console.warn("Failed to parse spread response:", e);
-          }
-        }
-
-        if (results[2].status === "fulfilled") {
-          try {
-            const sentimentJson = (await results[2].value.json()) as SentimentResponse;
-            if (sentimentJson.fear_greed_index !== undefined) setSentiment(sentimentJson);
-          } catch (e) {
-            console.warn("Failed to parse sentiment response:", e);
-          }
-        }
-
-        if (results[3].status === "fulfilled") {
-          try {
-            const aiJson = (await results[3].value.json()) as AiSignalResponse;
-            if (aiJson.signal !== undefined) setAiSignal(aiJson);
-          } catch (e) {
-            console.warn("Failed to parse AI signal response:", e);
-          }
-        }
-      } catch (e) {
-        if (!active) return;
-        console.warn("Data fetch error:", e);
-      } finally {
-        if (active) {
-          setIsFetching(false);
-          setIsInitialLoading(false);
-        }
+    if (!incomingPrice || typeof incomingPrice.price !== "number") return;
+    setCachedPriceByKey((prev) => {
+      const existing = prev[priceKey];
+      if (existing?.price === incomingPrice.price && existing?.updated_at === incomingPrice.updated_at) {
+        return prev;
       }
-    };
+      return { ...prev, [priceKey]: incomingPrice };
+    });
+  }, [incomingPrice, priceKey]);
 
-    loadData();
-    const interval = setInterval(() => loadData(), 4000);
+  useEffect(() => {
+    if (!incomingMarket || !Array.isArray(incomingMarket.prices) || incomingMarket.prices.length < 2) return;
+    const incomingSeriesLength = incomingMarket.prices.length;
+    setCachedMarketByKey((prev) => {
+      const existing = prev[marketKey];
+      if (existing?.updated_at === incomingMarket.updated_at && existing?.prices?.length === incomingSeriesLength) {
+        return prev;
+      }
+      return { ...prev, [marketKey]: incomingMarket };
+    });
+  }, [incomingMarket, marketKey]);
 
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, [mounted, symbol]);
+  useEffect(() => {
+    if (!incomingSentiment || typeof incomingSentiment.fear_greed_index !== "number") return;
+    setLastSentiment(incomingSentiment);
+  }, [incomingSentiment]);
 
-  // Calculate 24h change (mock for now - would be real in production)
-  const timeframe24hChange = useMemo(() => {
-    if (history.length < 2) return 0;
-    const first = history[0];
-    const last = history[history.length - 1];
-    if (first && last && last.price && first.price) {
-      return ((last.price - first.price) / first.price) * 100;
+  useEffect(() => {
+    if (!incomingAiSignal || !incomingAiSignal.signal) return;
+    setLastAiSignal(incomingAiSignal);
+  }, [incomingAiSignal]);
+
+  const price = useMemo(() => {
+    const cached = cachedPriceByKey[priceKey] ?? null;
+    if (!incomingPrice) return cached;
+    const source = typeof incomingPrice.source === "string" ? incomingPrice.source : "";
+    if ((source.includes("fallback") || source.includes("degraded")) && cached) return cached;
+    return incomingPrice;
+  }, [incomingPrice, cachedPriceByKey, priceKey]);
+
+  const market = useMemo(() => {
+    const cached = cachedMarketByKey[marketKey] ?? null;
+    if (!incomingMarket) return cached;
+    const series = incomingMarket.prices;
+    const isFallback = typeof incomingMarket.source === "string" && incomingMarket.source.includes("fallback");
+    const hasSolidSeries = Array.isArray(series) && series.length >= 2;
+    if ((!hasSolidSeries || isFallback) && cached) return cached;
+    return incomingMarket;
+  }, [incomingMarket, cachedMarketByKey, marketKey]);
+  const sentiment = incomingSentiment ?? lastSentiment;
+  const aiSignal = incomingAiSignal ?? lastAiSignal;
+
+  const chartData = useMemo(() => {
+    const source = market?.prices;
+    if (!source || !Array.isArray(source)) return [];
+    return source.filter(
+      (p) =>
+        typeof p?.time === "number" &&
+        typeof p?.timestamp === "number" &&
+        typeof p?.price === "number"
+    );
+  }, [market]);
+  useEffect(() => {
+    if (chartData.length > 1) {
+      setChartCacheByKey((prev) => {
+        const existing = prev[marketKey];
+        if (existing && existing.length === chartData.length && existing[existing.length - 1]?.time === chartData[chartData.length - 1]?.time) {
+          return prev;
+        }
+        return { ...prev, [marketKey]: chartData };
+      });
+      setLastVisibleChartData(chartData);
     }
-    return 0;
-  }, [history]);
+  }, [chartData, marketKey]);
+  const hasUsableChartData = chartData.length >= 2;
+  const keyScopedChartData = hasUsableChartData ? chartData : chartCacheByKey[marketKey] ?? [];
+  const isMarketDegraded =
+    !hasUsableChartData && typeof market?.source === "string" && market.source.includes("fallback");
+  const isUsingPreviousChartDuringRefresh =
+    keyScopedChartData.length === 0 && (marketLoading || isMarketDegraded) && lastVisibleChartData.length > 0;
+  const displayChartData = keyScopedChartData.length > 0 ? keyScopedChartData : isUsingPreviousChartDuringRefresh ? lastVisibleChartData : [];
+  const latestChartPrice = useMemo(
+    () => (displayChartData.length > 0 ? displayChartData[displayChartData.length - 1].price : null),
+    [displayChartData]
+  );
+  const livePriceNumber = useMemo(
+    () => asNumber(price?.price) ?? asNumber(market?.price) ?? latestChartPrice,
+    [price, market, latestChartPrice]
+  );
+  const derivedLowHigh = useMemo(() => {
+    if (displayChartData.length === 0) return { low: null as number | null, high: null as number | null };
+    let low = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    for (const p of displayChartData) {
+      if (typeof p.price !== "number") continue;
+      low = Math.min(low, p.price);
+      high = Math.max(high, p.price);
+    }
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return { low: null, high: null };
+    return { low, high };
+  }, [displayChartData]);
+  const high24h = asNumber(market?.high_24h) ?? derivedLowHigh.high;
+  const low24h = asNumber(market?.low_24h) ?? derivedLowHigh.low;
+  const derivedSpreadAbs = useMemo(() => {
+    if (typeof high24h !== "number" || typeof low24h !== "number") return null;
+    if (!Number.isFinite(high24h) || !Number.isFinite(low24h) || high24h < low24h) return null;
+    return high24h - low24h;
+  }, [high24h, low24h]);
+  const spreadAbs = derivedSpreadAbs;
+  const spreadPct = useMemo(() => {
+    if (typeof spreadAbs !== "number" || spreadAbs <= 0) return null;
+    if (typeof livePriceNumber === "number" && livePriceNumber > 0) return (spreadAbs / livePriceNumber) * 100;
+    return null;
+  }, [spreadAbs, livePriceNumber]);
+  const spreadHint = useMemo(() => {
+    if (market?.updated_at) {
+      return `Derived from market range • ${new Date(market.updated_at).toLocaleTimeString()}`;
+    }
+    return "Derived from market range";
+  }, [market?.updated_at]);
+  const sentimentHint = useMemo(() => {
+    if (!sentiment?.counts) return undefined;
+    return `Bullish ${sentiment.counts.bullish ?? 0} | Neutral ${sentiment.counts.neutral ?? 0} | Bearish ${sentiment.counts.bearish ?? 0}`;
+  }, [sentiment]);
 
-  if (!mounted) {
-    return <main className="p-8 text-sm text-slate-600">Initializing...</main>;
-  }
+  const selectedCoin = useMemo(() => COINS.find((coin) => coin.symbol === symbol), [symbol]);
 
   return (
-    <main className="min-h-screen" style={{ position: "relative", zIndex: 10 }}>
-      {/* 3D Background */}
-      <ThreeBackground coin={symbol} />
-      
-      {/* Top Navigation Bar */}
-      <nav className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 md:px-8 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <h1 className="text-2xl font-bold text-slate-900">Aurus Analytics</h1>
-              <div className="hidden md:block">
+    <ErrorBoundary fallback={<div className="p-6 text-sm text-slate-300">Unable to render dashboard.</div>}>
+      <main
+        className={`relative min-h-screen transition-all duration-300 ${
+          isDark ? "bg-slate-950 text-slate-100" : "bg-slate-100 text-slate-900"
+        }`}
+      >
+        <ThreeBackground coin={debouncedSymbol} />
+
+        <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 md:px-8">
+          <div
+            className={`mb-6 rounded-2xl border p-4 backdrop-blur-sm md:p-6 transition-all duration-300 ${
+              isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white/75"
+            }`}
+          >
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div>
+                <h1 className="text-2xl font-bold">Aurus Real-Time Intelligence</h1>
+                <p className={`text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Live pricing, conversion, market candles, and AI signal stream.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
                 <select
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium cursor-pointer hover:border-slate-400 transition"
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    isDark ? "border-slate-600 bg-slate-800 text-slate-100" : "border-slate-300 bg-white text-slate-900"
+                  }`}
                   value={symbol}
-                  onChange={(e) => {
-                    setSymbol(e.target.value);
-                    setHistory([]);
-                    setPrice(null);
-                    setSpread(null);
-                    setActiveTab("overview");
-                  }}
-                  disabled={isInitialLoading}
+                  onChange={onSymbolChange}
                 >
                   {COINS.map((coin) => (
-                    <option key={coin} value={coin}>
-                      {COIN_NAMES[coin].name} ({COIN_NAMES[coin].symbol})
+                    <option key={coin.symbol} value={coin.symbol}>
+                      {coin.name} ({coin.symbol})
                     </option>
                   ))}
                 </select>
+
+                <select
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    isDark ? "border-slate-600 bg-slate-800 text-slate-100" : "border-slate-300 bg-white text-slate-900"
+                  }`}
+                  value={currency}
+                  onChange={onCurrencyChange}
+                >
+                  {CURRENCIES.map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className={`rounded-lg border px-3 py-2 text-sm ${
+                    isDark
+                      ? "border-slate-600 bg-slate-800 text-slate-100"
+                      : "border-slate-300 bg-white text-slate-900"
+                  }`}
+                >
+                  Theme: {theme === "dark" ? "Dark" : "Light"}
+                </button>
               </div>
-            </div>
-            <div className="text-sm text-slate-600">
-              {isFetching && <span className="inline-block animate-spin mr-2">⟳</span>} Real-time data
             </div>
           </div>
 
-          {/* Mobile coin selector */}
-          <div className="md:hidden mt-3">
-            <select
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium cursor-pointer"
-              value={symbol}
-              onChange={(e) => {
-                setSymbol(e.target.value);
-                setHistory([]);
-                setPrice(null);
-                setSpread(null);
-              }}
-              disabled={isInitialLoading}
-            >
-              {COINS.map((coin) => (
-                <option key={coin} value={coin}>
-                  {COIN_NAMES[coin].name} ({COIN_NAMES[coin].symbol})
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <Card
+              title="Live Price"
+              value={money(livePriceNumber, debouncedCurrency)}
+              hint={selectedCoin ? `${selectedCoin.name} (${selectedCoin.symbol})` : undefined}
+              loading={priceLoading}
+              isDark={isDark}
+            />
+            <Card
+              title="24H Spread"
+              value={
+                typeof spreadAbs === "number" && spreadAbs > 0
+                  ? `${moneyCompact(spreadAbs, debouncedCurrency)}${typeof spreadPct === "number" ? ` (${spreadPct.toFixed(2)}%)` : ""}`
+                  : "N/A"
+              }
+              hint={spreadHint}
+              loading={marketLoading}
+              isDark={isDark}
+            />
+            <Card
+              title="AI Signal"
+              value={aiSignal?.signal ? `${aiSignal.signal.toUpperCase()} (${(asNumber(aiSignal.confidence) ?? 0).toFixed(1)}%)` : "--"}
+              loading={!secondaryReady || aiLoading}
+              isDark={isDark}
+            />
+            <Card
+              title="Fear & Greed"
+              value={typeof sentiment?.fear_greed_index === "number" ? `${sentiment.fear_greed_index}/100` : "--"}
+              hint={sentimentHint}
+              loading={!secondaryReady || sentimentLoading}
+              isDark={isDark}
+            />
           </div>
-        </div>
-      </nav>
 
-      {/* Main Content */}
-      <div className="max-w-7xl mx-auto px-4 md:px-8 py-8">
-        {/* Layout: 3 Column Grid - Fixed Layout */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6" style={{ gridAutoRows: "min-content" }}>
-          {/* Left Panel - Coin Info (3 columns on desktop) */}
-          <div className="md:col-span-3 lg:col-span-3">
-            {isInitialLoading ? (
-              <div className="space-y-4">
-                <Skeleton className="h-40" />
-                <Skeleton className="h-20" />
-                <Skeleton className="h-20" />
+          <div
+            className={`mt-6 rounded-2xl border p-4 backdrop-blur-sm md:p-6 transition-all duration-300 ${
+              isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white/75"
+            }`}
+          >
+            <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-semibold">Live Price Trend Chart</h2>
+                {(marketLoading || isUsingPreviousChartDuringRefresh) && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs ${
+                      isDark ? "bg-slate-800 text-slate-300" : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    Refreshing...
+                  </span>
+                )}
               </div>
+              <div className="flex flex-wrap gap-2">
+                {TIMEFRAMES.map((item) => (
+                  <button
+                    key={item}
+                    onClick={() => onTimeframeClick(item)}
+                    className={`rounded-lg px-3 py-1.5 text-sm ${
+                      timeframe === item
+                        ? "bg-cyan-400 text-slate-950"
+                        : isDark
+                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                        : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {marketLoading && displayChartData.length === 0 ? (
+              <Skeleton className="h-[340px] w-full" />
+            ) : displayChartData.length > 0 ? (
+              <CandlestickChart points={displayChartData} currency={debouncedCurrency} theme={theme} />
             ) : (
-              <LeftPanel symbol={symbol} price={price} sentiment={sentiment} timeframe24hChange={timeframe24hChange} />
+              <div className={`flex h-[340px] w-full items-center justify-center rounded-lg border ${isDark ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-600"}`}>
+                Chart data unavailable right now.
+              </div>
             )}
           </div>
 
-          {/* Center - Charts Section (6 columns on desktop) */}
-          <div className="md:col-span-6 lg:col-span-6 space-y-6">
-            {/* Price Chart */}
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm w-full">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
-                <h2 className="text-lg font-bold text-slate-900">Price Chart</h2>
-                <TimeframeSelector activeTimeframe={activeTimeframe} setActiveTimeframe={setActiveTimeframe} />
-              </div>
-
-              <div className="w-full" style={{ minHeight: "400px" }}>
-                {isInitialLoading && history.length === 0 ? (
-                  <Skeleton className="h-96" />
-                ) : (
-                  <AdvancedPriceChart data={history} isLoading={isInitialLoading} priceChange={timeframe24hChange} />
-                )}
-              </div>
-            </div>
-
-            {/* Tab Navigation */}
-            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm w-full">
-              <TabNav activeTab={activeTab} setActiveTab={setActiveTab} />
-
-              {/* Tab Content */}
-              <div className="mt-6">
-                {activeTab === "overview" && (
-                  <div className="space-y-4">
-                    <p className="text-slate-600 text-sm">Overview content for {COIN_NAMES[symbol].name}</p>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-slate-50 rounded-lg p-4">
-                        <p className="text-xs text-slate-600 mb-2">24h High</p>
-                        <p className="text-lg font-semibold text-slate-900">${((price?.price || 50000) * 1.05).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
-                      </div>
-                      <div className="bg-slate-50 rounded-lg p-4">
-                        <p className="text-xs text-slate-600 mb-2">24h Low</p>
-                        <p className="text-lg font-semibold text-slate-900">${((price?.price || 50000) * 0.95).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeTab === "markets" && (
-                  <p className="text-slate-600">Markets data coming soon...</p>
-                )}
-
-                {activeTab === "news" && (
-                  <p className="text-slate-600">Latest news coming soon...</p>
-                )}
-
-                {activeTab === "holders" && (
-                  <p className="text-slate-600">Holder information coming soon...</p>
-                )}
-
-                {activeTab === "about" && (
-                  <div className="space-y-4">
-                    <p className="text-slate-600">
-                      {COIN_NAMES[symbol].name} ({COIN_NAMES[symbol].symbol}) is a cryptocurrency that tracks real-time price movements across multiple exchanges.
-                    </p>
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                      <p className="text-sm text-blue-900">
-                        This is a real-time analytics platform providing market data, sentiment analysis, and AI-powered trading signals.
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Right Panel - Signals (3 columns on desktop, full width on mobile) */}
-          <div className="md:col-span-3 lg:col-span-3">
-            {isInitialLoading ? (
-              <div className="space-y-4">
-                <Skeleton className="h-32" />
-                <Skeleton className="h-32" />
-                <Skeleton className="h-32" />
-              </div>
-            ) : (
-              <RightPanel sentiment={sentiment} aiSignal={aiSignal} spread={spread} />
-            )}
+          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <Card title="Market Cap" value={moneyCompact(asNumber(market?.market_cap), debouncedCurrency)} loading={marketLoading} isDark={isDark} />
+            <Card title="24H Volume" value={moneyCompact(asNumber(market?.volume_24h), debouncedCurrency)} loading={marketLoading} isDark={isDark} />
+            <Card
+              title="24H Range"
+              value={`${moneyCompact(low24h, debouncedCurrency)} - ${moneyCompact(
+                high24h,
+                debouncedCurrency
+              )}`}
+              loading={marketLoading}
+              isDark={isDark}
+            />
           </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </ErrorBoundary>
   );
 }

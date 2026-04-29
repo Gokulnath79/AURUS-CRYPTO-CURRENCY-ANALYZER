@@ -32,19 +32,52 @@ class ProcessingService:
 
     async def start(self) -> None:
         await self._ensure_schema()
-        self.consumer = AIOKafkaConsumer(
-            settings.kafka_topic_price_ticks,
-            settings.kafka_topic_orderbook_updates,
-            bootstrap_servers=settings.kafka_bootstrap_servers,
-            client_id=settings.kafka_client_id,
-            group_id=settings.kafka_processor_group_id,
-            enable_auto_commit=True,
-            auto_offset_reset="latest",
-            value_deserializer=lambda raw: orjson.loads(raw),
-        )
-        await self.consumer.start()
+        await self._start_consumer_with_retry()
         self.consumer_task = asyncio.create_task(self._consume_loop(), name="processor-consumer")
         logger.info("processor service started")
+
+    async def _start_consumer_with_retry(self) -> None:
+        attempt = 0
+        delay_seconds = 1.0
+        while not self.shutdown_event.is_set():
+            attempt += 1
+            consumer = AIOKafkaConsumer(
+                settings.kafka_topic_price_ticks,
+                settings.kafka_topic_orderbook_updates,
+                bootstrap_servers=settings.kafka_bootstrap_servers,
+                client_id=settings.kafka_client_id,
+                group_id=settings.kafka_processor_group_id,
+                enable_auto_commit=True,
+                auto_offset_reset="latest",
+                value_deserializer=lambda raw: orjson.loads(raw),
+            )
+            try:
+                logger.info(
+                    "starting kafka consumer (attempt=%d, bootstrap=%s)",
+                    attempt,
+                    settings.kafka_bootstrap_servers,
+                )
+                await consumer.start()
+                self.consumer = consumer
+                logger.info("kafka consumer connected on attempt %d", attempt)
+                return
+            except asyncio.CancelledError:
+                with suppress(Exception):
+                    await consumer.stop()
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "kafka consumer bootstrap failed (attempt=%d): %s; retrying in %.1fs",
+                    attempt,
+                    exc,
+                    delay_seconds,
+                )
+                with suppress(Exception):
+                    await consumer.stop()
+                await asyncio.sleep(delay_seconds)
+                delay_seconds = min(delay_seconds * 2.0, 30.0)
+
+        raise RuntimeError("processor startup canceled before kafka consumer connected")
 
     async def stop(self) -> None:
         self.shutdown_event.set()

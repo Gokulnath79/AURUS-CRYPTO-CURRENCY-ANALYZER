@@ -1,46 +1,54 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { cachedFetch } from "../../lib/cache";
 import { serviceUrl } from "../_lib";
 
-function createFallbackResponse() {
-  return {
-    signal: "neutral",
-    fear_greed_index: 55,
-    counts: { bullish: 45, neutral: 145, bearish: 10 },
-    confidence_avg: { bullish: 0.62, neutral: 0.58, bearish: 0.65 },
-    latest: {
-      label: "NEUTRAL",
-      confidence: 0.58,
-      text: "Market showing neutral sentiment",
-      timestamp: new Date().toISOString(),
-    },
-    processed_messages: 200,
-    updated_at: new Date().toISOString(),
-  };
-}
-
-function withTimeout(promise: Promise<Response>, ms: number = 5000): Promise<Response> {
-  return Promise.race([
-    promise,
-    new Promise<Response>((_, reject) =>
-      setTimeout(() => reject(new Error("Request timeout")), ms)
-    ),
-  ]);
+async function safeFetch(url: string): Promise<Response> {
+  const res = await fetch(url, { cache: "no-store" });
+  if (res.status === 429) {
+    await new Promise((r) => setTimeout(r, 1000));
+    return fetch(url, { cache: "no-store" });
+  }
+  return res;
 }
 
 export async function GET(request: NextRequest) {
   const symbol = request.nextUrl.searchParams.get("symbol") ?? "BTCUSD";
+
   try {
-    const response = await withTimeout(
-      fetch(`${serviceUrl("sentiment")}/sentiment?symbol=${encodeURIComponent(symbol)}`, {
-        cache: "no-store",
-      })
+    const data = await cachedFetch(
+      `sentiment-${symbol}`,
+      async () => {
+        const response = await safeFetch(
+          `${serviceUrl("backend")}/api/sentiment?symbol=${encodeURIComponent(symbol)}`
+        );
+        const json = await response.json();
+        if (!response.ok) {
+          throw new Error(json?.detail || json?.message || "Sentiment request failed");
+        }
+        return json;
+      },
+      30000
     );
-    const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+
+    return NextResponse.json(data, { status: 200 });
   } catch (error) {
-    // Return fallback data on any error
-    console.warn(`Sentiment fetch failed for ${symbol}, returning fallback:`, error);
-    return NextResponse.json(createFallbackResponse(), { status: 200 });
+    return NextResponse.json(
+      {
+        signal: "neutral",
+        fear_greed_index: 50,
+        counts: { bullish: 0, bearish: 0, neutral: 1 },
+        confidence_avg: { bullish: 0, bearish: 0, neutral: 1 },
+        latest: {
+          label: "neutral",
+          confidence: 1,
+          text: "Sentiment unavailable",
+          timestamp: new Date().toISOString(),
+        },
+        processed_messages: 0,
+        updated_at: new Date().toISOString(),
+      },
+      { status: 200 }
+    );
   }
 }

@@ -12,11 +12,11 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [theme, setTheme] = useState<Theme>("light");
 
   useEffect(() => {
     const stored = localStorage.getItem("aurus-theme");
-    const nextTheme = stored === "light" || stored === "dark" ? stored : "dark";
+    const nextTheme = stored === "light" || stored === "dark" ? stored : "light";
     setTheme(nextTheme);
   }, []);
 

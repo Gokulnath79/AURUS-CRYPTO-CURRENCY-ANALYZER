@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { type ChangeEvent, useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
@@ -15,7 +15,7 @@ const ThreeBackground = dynamic(() => import("@/components/ThreeBackground"), {
 
 const CandlestickChart = dynamic(() => import("@/components/CandlestickChart"), {
   ssr: false,
-  loading: () => <div className="h-[340px] w-full animate-pulse rounded-lg bg-slate-700/50" />,
+  loading: () => <div className="skeleton-shimmer h-[340px] w-full rounded-xl bg-slate-700/45" />,
 });
 
 type CoinCode = "BTC" | "ETH" | "USDT" | "SOL" | "XRP" | "BNB" | "USDC" | "ADA" | "DOGE" | "TRX" | "SHIB" | "BDX";
@@ -130,7 +130,7 @@ function moneyCompact(value: number | null | undefined, currency: Currency): str
 }
 
 function Skeleton({ className }: { className: string }) {
-  return <div className={`animate-pulse rounded-lg bg-slate-700/50 ${className}`} />;
+  return <div className={`skeleton-shimmer animate-pulse rounded-lg bg-slate-400/25 ${className}`} />;
 }
 
 function Card({
@@ -147,19 +147,21 @@ function Card({
   isDark: boolean;
 }) {
   return (
-    <div
-      className={`rounded-xl border p-4 backdrop-blur-sm transition-all duration-300 ${
-        isDark ? "border-slate-700 bg-slate-900/70" : "border-slate-200 bg-white/75"
+    <article
+      className={`rounded-2xl border p-4 backdrop-blur-md transition duration-300 hover:-translate-y-0.5 ${
+        isDark
+          ? "border-slate-600/70 bg-slate-900 hover:border-cyan-200/35"
+          : "border-slate-200 bg-white hover:border-blue-300/70"
       }`}
     >
-      <p className={`text-xs uppercase tracking-wide ${isDark ? "text-slate-400" : "text-slate-600"}`}>{title}</p>
+      <p className={`text-[11px] uppercase tracking-[0.16em] ${isDark ? "text-slate-400" : "text-slate-600"}`}>{title}</p>
       {loading && (value === "N/A" || value === "--") ? (
-        <Skeleton className="mt-2 h-7 w-32" />
+        <Skeleton className="mt-2 h-8 w-32" />
       ) : (
-        <p className={`mt-2 text-xl font-semibold ${isDark ? "text-slate-100" : "text-slate-900"}`}>{value}</p>
+        <p className={`font-title mt-2 text-2xl font-semibold ${isDark ? "text-slate-100" : "text-slate-900"}`}>{value}</p>
       )}
-      {hint ? <p className={`mt-1 text-xs ${isDark ? "text-slate-500" : "text-slate-600"}`}>{hint}</p> : null}
-    </div>
+      {hint ? <p className={`mt-2 text-xs ${isDark ? "text-slate-500" : "text-slate-600"}`}>{hint}</p> : null}
+    </article>
   );
 }
 
@@ -297,6 +299,7 @@ export default function DashboardPage() {
         typeof p?.price === "number"
     );
   }, [market]);
+
   useEffect(() => {
     if (chartData.length > 1) {
       setChartCacheByKey((prev) => {
@@ -309,6 +312,7 @@ export default function DashboardPage() {
       setLastVisibleChartData(chartData);
     }
   }, [chartData, marketKey]);
+
   const hasUsableChartData = chartData.length >= 2;
   const keyScopedChartData = hasUsableChartData ? chartData : chartCacheByKey[marketKey] ?? [];
   const isMarketDegraded =
@@ -364,71 +368,54 @@ export default function DashboardPage() {
 
   return (
     <ErrorBoundary fallback={<div className="p-6 text-sm text-slate-300">Unable to render dashboard.</div>}>
-      <main
-        className={`relative min-h-screen transition-all duration-300 ${
-          isDark ? "bg-slate-950 text-slate-100" : "bg-slate-100 text-slate-900"
-        }`}
-      >
-        <ThreeBackground coin={debouncedSymbol} />
+      <main className={`relative min-h-screen transition-all duration-300 ${isDark ? "text-slate-100" : "text-slate-900"}`}>
+        <ThreeBackground coin={debouncedSymbol} theme={theme} />
+        <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          <div className={`absolute -left-20 top-20 h-64 w-64 rounded-full blur-3xl ${isDark ? "bg-cyan-500/20" : "bg-blue-300/35"}`} />
+          <div className={`absolute right-0 top-1/3 h-72 w-72 rounded-full blur-3xl ${isDark ? "bg-indigo-500/15" : "bg-emerald-300/25"}`} />
+          <div className={`absolute bottom-0 left-1/3 h-60 w-60 rounded-full blur-3xl ${isDark ? "bg-teal-500/12" : "bg-cyan-200/30"}`} />
+        </div>
 
-        <div className="relative z-10 mx-auto max-w-7xl px-4 py-6 md:px-8">
-          <div
-            className={`mb-6 rounded-2xl border p-4 backdrop-blur-sm md:p-6 transition-all duration-300 ${
-              isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white/75"
+        <div className="relative z-10 mx-auto max-w-7xl px-4 py-5 md:px-8 md:py-7">
+          <header
+            className={`fade-up sticky top-3 z-30 mb-6 rounded-2xl border p-4 backdrop-blur-xl md:p-5 ${
+              isDark ? "border-slate-600/70 bg-slate-900" : "border-slate-200 bg-white"
             }`}
           >
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
-                <h1 className="text-2xl font-bold">Aurus Real-Time Intelligence</h1>
-                <p className={`text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  Live pricing, conversion, market candles, and AI signal stream.
+                <p className={`text-xs uppercase tracking-[0.18em] ${isDark ? "text-cyan-200/80" : "text-blue-700/80"}`}>Aurus Command Center</p>
+                <h1 className="font-title text-2xl font-semibold md:text-3xl">Live Multi-Coin Intelligence</h1>
+                <p className={`mt-1 text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+                  Real-time pricing, conversion, sentiment and AI signals in one premium dashboard.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-3">
-                <select
-                  className={`rounded-lg border px-3 py-2 text-sm ${
-                    isDark ? "border-slate-600 bg-slate-800 text-slate-100" : "border-slate-300 bg-white text-slate-900"
-                  }`}
-                  value={symbol}
-                  onChange={onSymbolChange}
-                >
+
+              <div className="flex flex-wrap gap-2">
+                <select className="input-glass rounded-xl px-3 py-2 text-sm" value={symbol} onChange={onSymbolChange}>
                   {COINS.map((coin) => (
-                    <option key={coin.symbol} value={coin.symbol}>
+                    <option key={coin.symbol} value={coin.symbol} className="text-slate-900">
                       {coin.name} ({coin.symbol})
                     </option>
                   ))}
                 </select>
 
-                <select
-                  className={`rounded-lg border px-3 py-2 text-sm ${
-                    isDark ? "border-slate-600 bg-slate-800 text-slate-100" : "border-slate-300 bg-white text-slate-900"
-                  }`}
-                  value={currency}
-                  onChange={onCurrencyChange}
-                >
+                <select className="input-glass rounded-xl px-3 py-2 text-sm" value={currency} onChange={onCurrencyChange}>
                   {CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
+                    <option key={code} value={code} className="text-slate-900">
                       {code}
                     </option>
                   ))}
                 </select>
 
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  className={`rounded-lg border px-3 py-2 text-sm ${
-                    isDark
-                      ? "border-slate-600 bg-slate-800 text-slate-100"
-                      : "border-slate-300 bg-white text-slate-900"
-                  }`}
-                >
-                  Theme: {theme === "dark" ? "Dark" : "Light"}
+                <button type="button" onClick={toggleTheme} className="btn-ghost rounded-xl px-3 py-2 text-sm">
+                  {theme === "dark" ? "Light Mode" : "Dark Mode"}
                 </button>
               </div>
             </div>
-          </div>
+          </header>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <section className="fade-up grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Card
               title="Live Price"
               value={money(livePriceNumber, debouncedCurrency)}
@@ -460,20 +447,20 @@ export default function DashboardPage() {
               loading={!secondaryReady || sentimentLoading}
               isDark={isDark}
             />
-          </div>
+          </section>
 
-          <div
-            className={`mt-6 rounded-2xl border p-4 backdrop-blur-sm md:p-6 transition-all duration-300 ${
-              isDark ? "border-slate-700 bg-slate-900/80" : "border-slate-200 bg-white/75"
+          <section
+            className={`fade-up mt-6 rounded-2xl border p-4 backdrop-blur-xl md:p-6 ${
+              isDark ? "border-slate-600/70 bg-slate-900" : "border-slate-200 bg-white"
             }`}
           >
             <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="flex items-center gap-2">
-                <h2 className="text-lg font-semibold">Live Price Trend Chart</h2>
+                <h2 className="font-title text-lg font-semibold">Price Trend</h2>
                 {(marketLoading || isUsingPreviousChartDuringRefresh) && (
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs ${
-                      isDark ? "bg-slate-800 text-slate-300" : "bg-slate-200 text-slate-700"
+                      isDark ? "bg-slate-800 text-slate-300" : "bg-slate-100 text-slate-700"
                     }`}
                   >
                     Refreshing...
@@ -485,12 +472,12 @@ export default function DashboardPage() {
                   <button
                     key={item}
                     onClick={() => onTimeframeClick(item)}
-                    className={`rounded-lg px-3 py-1.5 text-sm ${
+                    className={`rounded-xl px-3 py-1.5 text-sm transition ${
                       timeframe === item
-                        ? "bg-cyan-400 text-slate-950"
+                        ? "btn-primary"
                         : isDark
-                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                        : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                        ? "btn-ghost"
+                        : "border border-slate-200 bg-white text-slate-700 hover:border-blue-300"
                     }`}
                   >
                     {item}
@@ -504,25 +491,26 @@ export default function DashboardPage() {
             ) : displayChartData.length > 0 ? (
               <CandlestickChart points={displayChartData} currency={debouncedCurrency} theme={theme} />
             ) : (
-              <div className={`flex h-[340px] w-full items-center justify-center rounded-lg border ${isDark ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-600"}`}>
+              <div
+                className={`flex h-[340px] w-full items-center justify-center rounded-xl border ${
+                  isDark ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-600"
+                }`}
+              >
                 Chart data unavailable right now.
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <section className="fade-up mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             <Card title="Market Cap" value={moneyCompact(asNumber(market?.market_cap), debouncedCurrency)} loading={marketLoading} isDark={isDark} />
             <Card title="24H Volume" value={moneyCompact(asNumber(market?.volume_24h), debouncedCurrency)} loading={marketLoading} isDark={isDark} />
             <Card
               title="24H Range"
-              value={`${moneyCompact(low24h, debouncedCurrency)} - ${moneyCompact(
-                high24h,
-                debouncedCurrency
-              )}`}
+              value={`${moneyCompact(low24h, debouncedCurrency)} - ${moneyCompact(high24h, debouncedCurrency)}`}
               loading={marketLoading}
               isDark={isDark}
             />
-          </div>
+          </section>
         </div>
       </main>
     </ErrorBoundary>

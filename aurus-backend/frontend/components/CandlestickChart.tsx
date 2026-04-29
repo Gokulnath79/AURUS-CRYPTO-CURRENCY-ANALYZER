@@ -39,28 +39,28 @@ export default function CandlestickChart({
       width: containerRef.current.clientWidth,
       height: 340,
       layout: {
-        background: { type: ColorType.Solid, color: theme === "dark" ? "#0f172a" : "#f8fafc" },
-        textColor: theme === "dark" ? "#94a3b8" : "#334155",
+        background: { type: ColorType.Solid, color: theme === "dark" ? "#0a1327" : "#f8fbff" },
+        textColor: theme === "dark" ? "#a7b9de" : "#335082",
       },
       grid: {
-        vertLines: { color: theme === "dark" ? "#1e293b" : "#e2e8f0" },
-        horzLines: { color: theme === "dark" ? "#1e293b" : "#e2e8f0" },
+        vertLines: { color: theme === "dark" ? "#182743" : "#dbe7ff" },
+        horzLines: { color: theme === "dark" ? "#1a2a48" : "#dbe7ff" },
       },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: {
-        borderColor: theme === "dark" ? "#334155" : "#cbd5e1",
+        borderColor: theme === "dark" ? "#2c426a" : "#b9caea",
         scaleMargins: { top: 0.08, bottom: 0.18 },
       },
       timeScale: {
-        borderColor: theme === "dark" ? "#334155" : "#cbd5e1",
+        borderColor: theme === "dark" ? "#2c426a" : "#b9caea",
         timeVisible: true,
         rightOffset: 6,
       },
     });
 
     const series = chart.addSeries(LineSeries, {
-      color: theme === "dark" ? "#22d3ee" : "#0ea5e9",
-      lineWidth: 2,
+      color: theme === "dark" ? "#48e6de" : "#2970ff",
+      lineWidth: 3,
       priceLineVisible: true,
       lastValueVisible: true,
     });
@@ -115,25 +115,25 @@ export default function CandlestickChart({
     if (!chartRef.current) return;
     chartRef.current.applyOptions({
       layout: {
-        background: { type: ColorType.Solid, color: theme === "dark" ? "#0f172a" : "#f8fafc" },
-        textColor: theme === "dark" ? "#94a3b8" : "#334155",
+        background: { type: ColorType.Solid, color: theme === "dark" ? "#0a1327" : "#f8fbff" },
+        textColor: theme === "dark" ? "#a7b9de" : "#335082",
       },
       grid: {
-        vertLines: { color: theme === "dark" ? "#1e293b" : "#e2e8f0" },
-        horzLines: { color: theme === "dark" ? "#1e293b" : "#e2e8f0" },
+        vertLines: { color: theme === "dark" ? "#182743" : "#dbe7ff" },
+        horzLines: { color: theme === "dark" ? "#1a2a48" : "#dbe7ff" },
       },
       rightPriceScale: {
-        borderColor: theme === "dark" ? "#334155" : "#cbd5e1",
+        borderColor: theme === "dark" ? "#2c426a" : "#b9caea",
         scaleMargins: { top: 0.08, bottom: 0.18 },
       },
       timeScale: {
-        borderColor: theme === "dark" ? "#334155" : "#cbd5e1",
+        borderColor: theme === "dark" ? "#2c426a" : "#b9caea",
         timeVisible: true,
         rightOffset: 6,
       },
     });
     if (seriesRef.current) {
-      seriesRef.current.applyOptions({ color: theme === "dark" ? "#22d3ee" : "#0ea5e9" });
+      seriesRef.current.applyOptions({ color: theme === "dark" ? "#48e6de" : "#2970ff" });
     }
   }, [theme]);
 
@@ -168,14 +168,20 @@ export default function CandlestickChart({
   }, [points]);
 
   return (
-    <div className="relative h-[340px] w-full pb-2 pr-2">
+    <div
+      className={`relative h-[340px] w-full overflow-hidden rounded-xl border pb-2 pr-2 ${
+        theme === "dark"
+          ? "border-slate-700/80 bg-slate-950/70"
+          : "border-slate-200 bg-white"
+      }`}
+    >
       <div ref={containerRef} className="h-[340px] w-full" />
       {tooltip ? (
         <div
-          className={`pointer-events-none absolute z-20 rounded-md border px-2 py-1 text-xs ${
+          className={`pointer-events-none absolute z-20 rounded-lg border px-2 py-1 text-xs shadow-lg ${
             theme === "dark"
-              ? "border-slate-700 bg-slate-900/90 text-slate-200"
-              : "border-slate-200 bg-white/95 text-slate-700"
+              ? "border-slate-600 bg-slate-900/92 text-slate-100"
+              : "border-slate-200 bg-white/96 text-slate-700"
           }`}
           style={{ left: tooltip.x, top: tooltip.y }}
         >

@@ -1,14 +1,15 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
+import { Manrope, Space_Grotesk } from "next/font/google";
 
 import "./globals.css";
 import { ThemeProvider } from "./theme-provider";
 
-const titleFont = { variable: "--font-title" };
-const bodyFont = { variable: "--font-body" };
+const titleFont = Space_Grotesk({ subsets: ["latin"], variable: "--font-title" });
+const bodyFont = Manrope({ subsets: ["latin"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "Aurus Live Dashboard",
-  description: "Real-time Bitcoin intelligence dashboard",
+  title: "Aurus | Real-Time Crypto Intelligence",
+  description: "Premium real-time multi-coin analytics platform with AI and sentiment intelligence",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

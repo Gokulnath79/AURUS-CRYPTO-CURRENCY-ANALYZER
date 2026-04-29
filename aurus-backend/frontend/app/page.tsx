@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Float, Points, PointMaterial } from "@react-three/drei";
-import { useCallback, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 
 import { useTheme } from "./theme-provider";
@@ -121,11 +121,57 @@ export default function LandingPage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === "dark";
-  const highlightsRef = useRef<HTMLElement | null>(null);
+  const [highlightsModalOpen, setHighlightsModalOpen] = useState(false);
+  const [currentSlide, setCurrentSlide] = useState(0);
+  const touchStartX = useRef<number>(0);
+  const touchEndX = useRef<number>(0);
 
-  const scrollToHighlights = useCallback(() => {
-    highlightsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
+  // Navigate carousel
+  const goToSlide = (index: number) => {
+    setCurrentSlide((index + PRODUCT_HIGHLIGHTS.length) % PRODUCT_HIGHLIGHTS.length);
+  };
+
+  const nextSlide = () => goToSlide(currentSlide + 1);
+  const prevSlide = () => goToSlide(currentSlide - 1);
+
+  // Keyboard and escape handlers
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!highlightsModalOpen) return;
+      if (e.key === "Escape") setHighlightsModalOpen(false);
+      if (e.key === "ArrowRight") nextSlide();
+      if (e.key === "ArrowLeft") prevSlide();
+    };
+
+    if (highlightsModalOpen) {
+      window.addEventListener("keydown", handleKeyDown);
+      return () => window.removeEventListener("keydown", handleKeyDown);
+    }
+  }, [highlightsModalOpen, currentSlide]);
+
+  // Body scroll lock when modal open
+  useEffect(() => {
+    if (highlightsModalOpen) {
+      document.body.style.overflow = "hidden";
+      return () => {
+        document.body.style.overflow = "auto";
+      };
+    }
+  }, [highlightsModalOpen]);
+
+  // Touch swipe handlers
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.changedTouches[0].screenX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    touchEndX.current = e.changedTouches[0].screenX;
+    const diff = touchStartX.current - touchEndX.current;
+    if (Math.abs(diff) > 50) {
+      if (diff > 0) nextSlide();
+      else prevSlide();
+    }
+  };
 
   return (
     <main className="relative min-h-screen overflow-hidden text-[var(--text-primary)]">
@@ -191,7 +237,7 @@ export default function LandingPage() {
               <button onClick={() => router.push("/dashboard")} className="btn-primary rounded-xl px-6 py-3 text-sm">
                 Launch Dashboard
               </button>
-              <button onClick={scrollToHighlights} className="btn-ghost rounded-xl px-6 py-3 text-sm">
+              <button onClick={() => setHighlightsModalOpen(true)} className="btn-ghost rounded-xl px-6 py-3 text-sm">
                 View Product Highlights
               </button>
             </div>
@@ -223,43 +269,6 @@ export default function LandingPage() {
           ))}
         </section>
 
-        <section ref={highlightsRef} className="mt-10 scroll-mt-24">
-          <div className="mb-5 flex items-center justify-between">
-            <div>
-              <p className={`text-xs uppercase tracking-[0.18em] ${isDark ? "text-cyan-200/85" : "text-blue-700/85"}`}>
-                Product Highlights
-              </p>
-              <h2 className="font-title mt-1 text-2xl font-semibold md:text-3xl">Built for performance, clarity, and scale</h2>
-            </div>
-            <span className="hidden rounded-full border border-[var(--panel-border)] bg-[var(--glass-bg)] px-3 py-1 text-xs text-[var(--text-muted)] md:inline-flex">
-              Startup-grade UX
-            </span>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {PRODUCT_HIGHLIGHTS.map((feature, index) => (
-              <article
-                key={feature.title}
-                className={`fade-up glass-soft group rounded-2xl p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl ${
-                  isDark ? "hover:border-cyan-300/45" : "hover:border-blue-300/80"
-                }`}
-                style={{ animationDelay: `${index * 55}ms` }}
-              >
-                <div className="mb-4 flex items-center justify-between">
-                  <span className={`inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${feature.accent} text-xs font-bold text-white shadow-md`}>
-                    {feature.glyph}
-                  </span>
-                  <span className={`text-[10px] uppercase tracking-[0.14em] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                    Feature
-                  </span>
-                </div>
-                <h3 className="font-title text-lg font-semibold leading-tight">{feature.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[var(--text-soft)]">{feature.description}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-
         <section className="mt-8">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-title text-xl font-semibold">Investor & Industry Feedback</h2>
@@ -278,6 +287,145 @@ export default function LandingPage() {
           </div>
         </section>
       </div>
+
+      {/* Premium Modal Carousel */}
+      {highlightsModalOpen && (
+        <div
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm transition-opacity duration-300"
+          onClick={() => setHighlightsModalOpen(false)}
+        >
+          <div
+            className="modal-content relative w-full max-w-2xl mx-auto px-4 sm:px-6 py-6"
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
+            {/* Modal Container */}
+            <div
+              className={`rounded-3xl border transition-all duration-300 ${
+                isDark
+                  ? "border-cyan-300/30 bg-gradient-to-br from-slate-900/95 via-slate-800/95 to-slate-900/95 shadow-2xl"
+                  : "border-blue-200/40 bg-gradient-to-br from-white/95 via-blue-50/95 to-white/95 shadow-2xl"
+              }`}
+              style={{ backdropFilter: "blur(12px)" }}
+            >
+              {/* Close Button */}
+              <button
+                onClick={() => setHighlightsModalOpen(false)}
+                className={`absolute top-5 right-5 z-10 rounded-lg p-2 transition-all duration-200 ${
+                  isDark
+                    ? "hover:bg-cyan-500/20 text-cyan-300"
+                    : "hover:bg-blue-100 text-blue-700"
+                }`}
+                aria-label="Close modal"
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+
+              {/* Modal Header */}
+              <div className="px-6 sm:px-8 pt-6 pb-4 border-b border-[var(--panel-border)]">
+                <h2 className="font-title text-2xl sm:text-3xl font-semibold">Product Highlights</h2>
+                <p className={`text-sm mt-1 ${isDark ? "text-cyan-200/70" : "text-blue-700/70"}`}>
+                  Built for performance, clarity, and scale
+                </p>
+              </div>
+
+              {/* Carousel Container */}
+              <div className="relative overflow-hidden">
+                {/* Slide Wrapper */}
+                <div
+                  className="flex transition-transform duration-500 ease-out"
+                  style={{
+                    transform: `translateX(calc(-${currentSlide} * 100%))`,
+                  }}
+                >
+                  {PRODUCT_HIGHLIGHTS.map((feature, index) => (
+                    <div
+                      key={feature.title}
+                      className="w-full flex-shrink-0 px-6 sm:px-8 py-8 sm:py-10"
+                    >
+                      {/* Slide Content */}
+                      <div className="text-center">
+                        {/* Icon/Glyph */}
+                        <div className={`inline-flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center rounded-2xl bg-gradient-to-br ${feature.accent} text-base sm:text-xl font-bold text-white shadow-lg mb-5 transform transition-transform duration-300 hover:scale-105`}>
+                          {feature.glyph}
+                        </div>
+
+                        {/* Title */}
+                        <h3 className="font-title text-xl sm:text-2xl font-semibold mt-4 leading-tight">
+                          {feature.title}
+                        </h3>
+
+                        {/* Description */}
+                        <p className="mt-4 text-sm sm:text-base text-[var(--text-soft)] max-w-md mx-auto leading-relaxed">
+                          {feature.description}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Navigation Arrows */}
+                <button
+                  onClick={prevSlide}
+                  className={`absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg transition-all duration-200 ${
+                    isDark
+                      ? "hover:bg-cyan-500/20 text-cyan-300"
+                      : "hover:bg-blue-100 text-blue-700"
+                  }`}
+                  aria-label="Previous slide"
+                >
+                  <svg className="w-6 h-6 sm:w-7 sm:h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                  </svg>
+                </button>
+
+                <button
+                  onClick={nextSlide}
+                  className={`absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg transition-all duration-200 ${
+                    isDark
+                      ? "hover:bg-cyan-500/20 text-cyan-300"
+                      : "hover:bg-blue-100 text-blue-700"
+                  }`}
+                  aria-label="Next slide"
+                >
+                  <svg className="w-6 h-6 sm:w-7 sm:h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Pagination Dots */}
+              <div className="flex items-center justify-center gap-2 px-6 sm:px-8 pb-6 sm:pb-8">
+                {PRODUCT_HIGHLIGHTS.map((_, index) => (
+                  <button
+                    key={index}
+                    onClick={() => goToSlide(index)}
+                    className={`rounded-full transition-all duration-300 ${
+                      index === currentSlide
+                        ? isDark
+                          ? "h-2 w-8 bg-cyan-400"
+                          : "h-2 w-8 bg-blue-500"
+                        : isDark
+                        ? "h-2 w-2 bg-cyan-300/40 hover:bg-cyan-300/60"
+                        : "h-2 w-2 bg-blue-300/40 hover:bg-blue-300/60"
+                    }`}
+                    aria-label={`Go to slide ${index + 1}`}
+                    aria-current={index === currentSlide ? "true" : "false"}
+                  />
+                ))}
+              </div>
+
+              {/* Slide Counter */}
+              <div className={`text-center pb-6 text-xs sm:text-sm font-medium ${isDark ? "text-cyan-300/60" : "text-blue-600/60"}`}>
+                {currentSlide + 1} / {PRODUCT_HIGHLIGHTS.length}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

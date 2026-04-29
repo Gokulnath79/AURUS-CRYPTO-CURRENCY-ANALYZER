@@ -8,6 +8,66 @@ import * as THREE from "three";
 
 import { useTheme } from "./theme-provider";
 
+// Custom hook for animated counter on scroll
+function useCounterAnimation(
+  targetValue: number,
+  duration: number = 1.2,
+  format: "percentage" | "milliseconds" | "number" | "number-plus" | "thousands-plus" = "number"
+) {
+  const [count, setCount] = useState(0);
+  const [isVisible, setIsVisible] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && !isVisible) {
+          setIsVisible(true);
+        }
+      },
+      { threshold: 0.3 }
+    );
+
+    if (ref.current) {
+      observer.observe(ref.current);
+    }
+
+    return () => {
+      if (ref.current) {
+        observer.unobserve(ref.current);
+      }
+    };
+  }, [isVisible]);
+
+  useEffect(() => {
+    if (!isVisible) return;
+
+    let currentCount = 0;
+    const increment = targetValue / (duration * 60);
+    const interval = setInterval(() => {
+      currentCount += increment;
+      if (currentCount >= targetValue) {
+        setCount(targetValue);
+        clearInterval(interval);
+      } else {
+        setCount(Math.floor(currentCount));
+      }
+    }, 16);
+
+    return () => clearInterval(interval);
+  }, [isVisible, targetValue, duration]);
+
+  const formatValue = () => {
+    if (format === "percentage") return `${count}%`;
+    if (format === "milliseconds") return `${count}ms`;
+    if (format === "number-plus") return `${count}+`;
+    if (format === "thousands-plus") return `${count}K+`;
+    return `${count}`;
+  };
+
+  return { count, formattedValue: formatValue(), ref };
+}
+
 function HeroParticles({ theme }: { theme: "dark" | "light" }) {
   const points = useRef<THREE.Points>(null);
   const cloud = useMemo(() => {
@@ -46,6 +106,86 @@ const STATS = [
   { label: "Coins Tracked", value: "12+" },
   { label: "Signals / Day", value: "25K+" },
   { label: "Service Uptime", value: "99.9%" },
+];
+
+const TRUST_METRICS = [
+  {
+    label: "Uptime Guarantee",
+    value: 99.9,
+    unit: "%",
+    format: "percentage" as const,
+    description: "Institutional-grade availability",
+    icon: "⚡",
+  },
+  {
+    label: "Avg Response Time",
+    value: 150,
+    unit: "ms",
+    format: "milliseconds" as const,
+    description: "Sub-150ms latency across all endpoints",
+    icon: "🚀",
+  },
+  {
+    label: "Coins Tracked",
+    value: 12,
+    unit: "+",
+    format: "number-plus" as const,
+    description: "Real-time market coverage",
+    icon: "💰",
+  },
+  {
+    label: "Signals Daily",
+    value: 25,
+    unit: "K+",
+    format: "thousands-plus" as const,
+    description: "AI-powered trading intelligence",
+    icon: "🧠",
+  },
+];
+
+const TECH_STACK = [
+  {
+    name: "Next.js",
+    description: "React framework",
+    icon: "⚫",
+    color: "from-slate-600 to-slate-800",
+  },
+  {
+    name: "TypeScript",
+    description: "Type safety",
+    icon: "🔷",
+    color: "from-blue-500 to-blue-700",
+  },
+  {
+    name: "FastAPI",
+    description: "Python backend",
+    icon: "⚡",
+    color: "from-emerald-500 to-teal-700",
+  },
+  {
+    name: "Redis",
+    description: "Cache layer",
+    icon: "🔴",
+    color: "from-rose-500 to-red-700",
+  },
+  {
+    name: "Kafka",
+    description: "Event streaming",
+    icon: "📨",
+    color: "from-amber-500 to-orange-700",
+  },
+  {
+    name: "Docker",
+    description: "Containerization",
+    icon: "🐳",
+    color: "from-sky-500 to-blue-700",
+  },
+  {
+    name: "Three.js",
+    description: "3D graphics",
+    icon: "🔮",
+    color: "from-violet-500 to-purple-700",
+  },
 ];
 
 const PRODUCT_HIGHLIGHTS = [
@@ -257,6 +397,66 @@ export default function LandingPage() {
                 </div>
               ))}
             </div>
+          </div>
+        </section>
+
+        {/* Premium Trust Metrics Section */}
+        <section className="mt-12 sm:mt-16">
+          <div className="mb-8 sm:mb-10 text-center">
+            <p className={`text-xs uppercase tracking-[0.2em] font-semibold mb-3 ${isDark ? "text-cyan-300/80" : "text-blue-600/80"}`}>
+              Enterprise Reliability
+            </p>
+            <h2 className="font-title text-2xl sm:text-3xl md:text-4xl font-semibold leading-tight">
+              Built for scale and reliability
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-[var(--text-soft)] max-w-2xl mx-auto">
+              Trusted by institutional traders and investment firms worldwide
+            </p>
+          </div>
+
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {TRUST_METRICS.map((metric) => {
+              const { count, ref } = useCounterAnimation(metric.value, 1.2, metric.format);
+              
+              let displayValue = '';
+              if (metric.format === 'percentage') displayValue = `${count}%`;
+              else if (metric.format === 'milliseconds') displayValue = `${count}ms`;
+              else if (metric.format === 'number-plus') displayValue = `${count}+`;
+              else if (metric.format === 'thousands-plus') displayValue = `${count}K+`;
+              else displayValue = `${count}`;
+
+              return (
+                <div
+                  key={metric.label}
+                  ref={ref}
+                  className={`metric-card glass-soft group rounded-2xl border p-6 sm:p-7 transition-all duration-500 hover:shadow-2xl hover:-translate-y-1 ${
+                    isDark ? "hover:border-cyan-400/40" : "hover:border-blue-300/60"
+                  }`}
+                >
+                  {/* Icon */}
+                  <div className={`text-3xl sm:text-4xl mb-4 transform group-hover:scale-110 transition-transform duration-300`}>
+                    {metric.icon}
+                  </div>
+
+                  {/* Counter Value */}
+                  <div className="counter-animate mb-3">
+                    <div className={`font-title text-4xl sm:text-5xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent`}>
+                      {displayValue}
+                    </div>
+                  </div>
+
+                  {/* Label */}
+                  <h3 className="font-title text-sm sm:text-base font-semibold leading-snug mb-2">
+                    {metric.label}
+                  </h3>
+
+                  {/* Description */}
+                  <p className="text-xs sm:text-sm text-[var(--text-soft)] leading-relaxed">
+                    {metric.description}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </section>
 

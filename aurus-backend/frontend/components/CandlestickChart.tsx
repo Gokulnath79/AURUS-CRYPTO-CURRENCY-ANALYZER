@@ -30,6 +30,9 @@ export default function CandlestickChart({
   const seriesRef = useRef<any>(null);
   const currencyRef = useRef(currency);
   const fittedForRangeRef = useRef<{ first: number; count: number } | null>(null);
+  const lastSeriesSignatureRef = useRef<string>("");
+  const tooltipFrameRef = useRef<number | null>(null);
+  const pendingTooltipRef = useRef<{ x: number; y: number; text: string } | null>(null);
   const [tooltip, setTooltip] = useState<{ x: number; y: number; text: string } | null>(null);
 
   useEffect(() => {
@@ -70,6 +73,7 @@ export default function CandlestickChart({
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || !param.point) {
+        pendingTooltipRef.current = null;
         setTooltip(null);
         return;
       }
@@ -77,12 +81,13 @@ export default function CandlestickChart({
       const item = param.seriesData.get(series) as { value?: number } | undefined;
       const value = item?.value;
       if (typeof value !== "number") {
+        pendingTooltipRef.current = null;
         setTooltip(null);
         return;
       }
 
       const date = new Date(Number(param.time) * 1000);
-      setTooltip({
+      const nextTooltip = {
         x: param.point.x + 10,
         y: Math.max(10, param.point.y - 10),
         text: `${date.toLocaleString()} | ${new Intl.NumberFormat(undefined, {
@@ -90,17 +95,43 @@ export default function CandlestickChart({
           currency: currencyRef.current,
           maximumFractionDigits: value < 1 ? 6 : 2,
         }).format(value)}`,
+      };
+      pendingTooltipRef.current = nextTooltip;
+      if (tooltipFrameRef.current !== null) return;
+      tooltipFrameRef.current = window.requestAnimationFrame(() => {
+        tooltipFrameRef.current = null;
+        const pendingTooltip = pendingTooltipRef.current;
+        setTooltip((prev) => {
+          if (!pendingTooltip) return null;
+          if (
+            prev &&
+            prev.text === pendingTooltip.text &&
+            Math.abs(prev.x - pendingTooltip.x) < 1 &&
+            Math.abs(prev.y - pendingTooltip.y) < 1
+          ) {
+            return prev;
+          }
+          return pendingTooltip;
+        });
       });
     });
 
+    let resizeFrame: number | null = null;
     const observer = new ResizeObserver(() => {
       if (!containerRef.current || !chartRef.current) return;
-      chartRef.current.applyOptions({ width: containerRef.current.clientWidth });
+      if (resizeFrame !== null) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = null;
+        if (!containerRef.current || !chartRef.current) return;
+        chartRef.current.applyOptions({ width: containerRef.current.clientWidth });
+      });
     });
     observer.observe(containerRef.current);
 
     return () => {
       observer.disconnect();
+      if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
+      if (tooltipFrameRef.current !== null) window.cancelAnimationFrame(tooltipFrameRef.current);
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -156,10 +187,16 @@ export default function CandlestickChart({
       }));
 
     if (normalized.length === 0) return;
+    const first = normalized[0];
+    const last = normalized[normalized.length - 1];
+    const firstTime = typeof first.time === "number" ? first.time : Number(first.time);
+    const lastTime = typeof last.time === "number" ? last.time : Number(last.time);
+    const signature = `${normalized.length}:${firstTime}:${first.value}:${lastTime}:${last.value}`;
+    if (lastSeriesSignatureRef.current === signature) return;
+    lastSeriesSignatureRef.current = signature;
+
     seriesRef.current.setData(normalized);
 
-    const firstPoint = normalized[0];
-    const firstTime = typeof firstPoint.time === "number" ? firstPoint.time : Number(firstPoint.time);
     const prior = fittedForRangeRef.current;
     if (!prior || prior.first !== firstTime || prior.count !== normalized.length) {
       chartRef.current?.timeScale().fitContent();

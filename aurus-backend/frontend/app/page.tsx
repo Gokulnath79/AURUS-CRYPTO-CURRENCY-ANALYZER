@@ -2,9 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Float, Points, PointMaterial } from "@react-three/drei";
+import { Float } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { Shield, Zap, Coins, TrendingUp } from "lucide-react";
 
 import { useTheme } from "./theme-provider";
 
@@ -88,8 +89,11 @@ function HeroParticles({ theme }: { theme: "dark" | "light" }) {
   });
 
   return (
-    <Points ref={points} positions={cloud} stride={3} frustumCulled={false}>
-      <PointMaterial
+    <points ref={points} frustumCulled={false}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[cloud, 3]} />
+      </bufferGeometry>
+      <pointsMaterial
         transparent
         color={theme === "dark" ? "#62dbff" : "#2b79ff"}
         size={0.03}
@@ -97,7 +101,7 @@ function HeroParticles({ theme }: { theme: "dark" | "light" }) {
         sizeAttenuation
         depthWrite={false}
       />
-    </Points>
+    </points>
   );
 }
 
@@ -115,7 +119,7 @@ const TRUST_METRICS = [
     unit: "%",
     format: "percentage" as const,
     description: "Institutional-grade availability",
-    icon: "⚡",
+    icon: "shield",
   },
   {
     label: "Avg Response Time",
@@ -123,7 +127,7 @@ const TRUST_METRICS = [
     unit: "ms",
     format: "milliseconds" as const,
     description: "Sub-150ms latency across all endpoints",
-    icon: "🚀",
+    icon: "zap",
   },
   {
     label: "Coins Tracked",
@@ -131,7 +135,7 @@ const TRUST_METRICS = [
     unit: "+",
     format: "number-plus" as const,
     description: "Real-time market coverage",
-    icon: "💰",
+    icon: "coins",
   },
   {
     label: "Signals Daily",
@@ -139,9 +143,75 @@ const TRUST_METRICS = [
     unit: "K+",
     format: "thousands-plus" as const,
     description: "AI-powered trading intelligence",
-    icon: "🧠",
+    icon: "trending",
   },
 ];
+
+type TrustMetric = (typeof TRUST_METRICS)[number];
+
+function TrustMetricCard({ metric, isDark }: { metric: TrustMetric; isDark: boolean }) {
+  const { count, ref } = useCounterAnimation(metric.value, 1.2, metric.format);
+
+  let displayValue = "";
+  if (metric.format === "percentage") displayValue = `${count}%`;
+  else if (metric.format === "milliseconds") displayValue = `${count}ms`;
+  else if (metric.format === "number-plus") displayValue = `${count}+`;
+  else if (metric.format === "thousands-plus") displayValue = `${count}K+`;
+  else displayValue = `${count}`;
+
+  const iconProps = {
+    size: 40,
+    strokeWidth: 1.5,
+    className: "transition-transform duration-300 group-hover:scale-110",
+  };
+
+  const iconClass = `${iconProps.className} ${isDark ? "text-cyan-400" : "text-blue-600"}`;
+
+  const renderIcon = () => {
+    switch (metric.icon) {
+      case "shield":
+        return <Shield {...iconProps} className={iconClass} />;
+      case "zap":
+        return <Zap {...iconProps} className={iconClass} />;
+      case "coins":
+        return <Coins {...iconProps} className={iconClass} />;
+      case "trending":
+        return <TrendingUp {...iconProps} className={iconClass} />;
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={`metric-card group rounded-2xl border transition-all duration-500 hover:-translate-y-1 ${
+        isDark
+          ? "bg-slate-800/50 border-slate-700/50 hover:border-cyan-400/50 hover:bg-slate-800/70"
+          : "bg-white/80 border-slate-200/50 hover:border-blue-300/60 hover:bg-white"
+      }`}
+      style={{
+        boxShadow: isDark ? "0 20px 50px rgba(0, 0, 0, 0.4)" : "0 20px 50px rgba(63, 97, 161, 0.15)",
+        transition: "all 0.5s cubic-bezier(0.4, 0, 0.2, 1)",
+      }}
+    >
+      <div className="p-6 h-full flex flex-col">
+        <div className="mb-6 transform transition-all duration-300 group-hover:scale-105">{renderIcon()}</div>
+        <div className="counter-animate mb-4">
+          <div className="font-title text-3xl sm:text-4xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
+            {displayValue}
+          </div>
+        </div>
+        <h3 className={`font-title text-sm sm:text-base font-semibold leading-snug mb-3 ${isDark ? "text-white" : "text-slate-800"}`}>
+          {metric.label}
+        </h3>
+        <p className={`text-xs sm:text-sm leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
+          {metric.description}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 const TECH_STACK = [
   {
@@ -322,7 +392,7 @@ export default function LandingPage() {
             : "bg-[radial-gradient(circle_at_14%_16%,rgba(103,125,255,0.22),transparent_34%),radial-gradient(circle_at_84%_8%,rgba(43,180,160,0.16),transparent_34%),linear-gradient(145deg,#f7faff_0%,#edf3ff_52%,#e6eeff_100%)]"
         }`}
       />
-      <div className="absolute inset-0 opacity-90">
+      <div className="absolute inset-0 pointer-events-none opacity-50 z-0">
         <Canvas camera={{ position: [0, 0, 6], fov: 64 }} dpr={[1, 1.3]} gl={{ antialias: false, alpha: true }}>
           <ambientLight intensity={isDark ? 0.45 : 0.5} />
           <directionalLight position={[0, 3, 2]} intensity={isDark ? 1.1 : 0.9} />
@@ -341,7 +411,7 @@ export default function LandingPage() {
         </Canvas>
       </div>
 
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-col px-5 pb-16 pt-6 md:px-10">
+      <div className="relative z-20 mx-auto flex w-full max-w-7xl flex-col px-5 pb-16 pt-6 md:px-10">
         <header className="fade-up panel flex items-center justify-between rounded-2xl px-4 py-3 md:px-5">
           <div>
             <p className="font-title text-lg font-semibold">Aurus</p>
@@ -392,7 +462,11 @@ export default function LandingPage() {
                 "AI model endpoint synchronized",
                 "Sentiment feed and alerts online",
               ].map((item) => (
-                <div key={item} className="rounded-xl border border-[var(--panel-border)] bg-[var(--glass-bg)] px-4 py-3 text-sm text-[var(--text-soft)]">
+                <div key={item} className={`rounded-xl border px-4 py-3 text-sm transition-colors duration-200 ${
+                  isDark 
+                    ? "border-[var(--panel-border)] bg-[var(--glass-bg)] text-[var(--text-soft)]"
+                    : "border-blue-200/60 bg-blue-50/80 text-slate-700 font-medium"
+                }`}>
                   {item}
                 </div>
               ))}
@@ -401,75 +475,32 @@ export default function LandingPage() {
         </section>
 
         {/* Premium Trust Metrics Section */}
-        <section className="mt-12 sm:mt-16">
-          <div className="mb-8 sm:mb-10 text-center">
-            <p className={`text-xs uppercase tracking-[0.2em] font-semibold mb-3 ${isDark ? "text-cyan-300/80" : "text-blue-600/80"}`}>
-              Enterprise Reliability
-            </p>
-            <h2 className="font-title text-2xl sm:text-3xl md:text-4xl font-semibold leading-tight">
-              Built for scale and reliability
-            </h2>
-            <p className="mt-3 text-sm sm:text-base text-[var(--text-soft)] max-w-2xl mx-auto">
-              Trusted by institutional traders and investment firms worldwide
-            </p>
-          </div>
-
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {TRUST_METRICS.map((metric) => {
-              const { count, ref } = useCounterAnimation(metric.value, 1.2, metric.format);
-              
-              let displayValue = '';
-              if (metric.format === 'percentage') displayValue = `${count}%`;
-              else if (metric.format === 'milliseconds') displayValue = `${count}ms`;
-              else if (metric.format === 'number-plus') displayValue = `${count}+`;
-              else if (metric.format === 'thousands-plus') displayValue = `${count}K+`;
-              else displayValue = `${count}`;
-
-              return (
-                <div
-                  key={metric.label}
-                  ref={ref}
-                  className={`metric-card glass-soft group rounded-2xl border p-6 sm:p-7 transition-all duration-500 hover:shadow-2xl hover:-translate-y-1 ${
-                    isDark ? "hover:border-cyan-400/40" : "hover:border-blue-300/60"
-                  }`}
-                >
-                  {/* Icon */}
-                  <div className={`text-3xl sm:text-4xl mb-4 transform group-hover:scale-110 transition-transform duration-300`}>
-                    {metric.icon}
-                  </div>
-
-                  {/* Counter Value */}
-                  <div className="counter-animate mb-3">
-                    <div className={`font-title text-4xl sm:text-5xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent`}>
-                      {displayValue}
-                    </div>
-                  </div>
-
-                  {/* Label */}
-                  <h3 className="font-title text-sm sm:text-base font-semibold leading-snug mb-2">
-                    {metric.label}
-                  </h3>
-
-                  {/* Description */}
-                  <p className="text-xs sm:text-sm text-[var(--text-soft)] leading-relaxed">
-                    {metric.description}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {STATS.map((stat, index) => (
-            <div key={stat.label} className="glass-soft fade-up rounded-2xl p-5" style={{ animationDelay: `${index * 70}ms` }}>
-              <p className="text-xs uppercase tracking-[0.16em] text-[var(--text-muted)]">{stat.label}</p>
-              <p className="font-title mt-2 text-3xl font-semibold">{stat.value}</p>
+        <section className="mt-14 sm:mt-18 relative">
+          {/* Local background to separate from global 3D canvas */}
+          <div className={`absolute inset-0 -mx-5 md:-mx-10 rounded-3xl ${isDark ? "bg-gradient-to-b from-slate-900/60 via-slate-800/40 to-slate-900/60" : "bg-gradient-to-b from-white/80 via-slate-50/60 to-white/80"}`} style={{ zIndex: -1 }} />
+          
+          <div className="py-12 sm:py-16 px-2">
+            <div className="mb-12 sm:mb-16 text-center">
+              <p className={`text-xs uppercase tracking-[0.2em] font-semibold mb-4 ${isDark ? "text-cyan-300/80" : "text-blue-700/90"}`}>
+                Enterprise Reliability
+              </p>
+              <h2 className={`font-title text-2xl sm:text-3xl md:text-4xl font-semibold leading-snug sm:leading-tight ${isDark ? "text-white" : "text-slate-900"}`}>
+                Built for scale and reliability
+              </h2>
+              <p className={`mt-6 sm:mt-7 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"}`}>
+                Trusted by institutional traders and investment firms worldwide
+              </p>
             </div>
-          ))}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              {TRUST_METRICS.map((metric) => (
+                <TrustMetricCard key={metric.label} metric={metric} isDark={isDark} />
+              ))}
+            </div>
+          </div>
         </section>
 
-        <section className="mt-8">
+        <section className="mt-12">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-title text-xl font-semibold">Investor & Industry Feedback</h2>
             <span className="text-xs uppercase tracking-[0.16em] text-[var(--text-muted)]">Mock References</span>

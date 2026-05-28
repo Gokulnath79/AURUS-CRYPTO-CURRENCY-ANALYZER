@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       5000
     );
 
-    return NextResponse.json(data, { status: 200 });
+    return NextResponse.json({ status: "success", data }, { status: 200 });
   } catch (error) {
     try {
       const marketResponse = await safeFetch(
@@ -52,28 +52,40 @@ export async function GET(request: NextRequest) {
           ? marketJson.prices[marketJson.prices.length - 1]?.price
           : null;
 
+      if (typeof fallbackPrice === "number") {
+        return NextResponse.json(
+          {
+            status: "degraded",
+            message: "Price fallback from market cache",
+            data: {
+              symbol,
+              currency,
+              price: fallbackPrice,
+              updated_at: nowIso,
+              source: "market_fallback",
+              degraded: true,
+            },
+          },
+          { status: 200 }
+        );
+      }
+
       return NextResponse.json(
         {
-          symbol,
-          currency,
-          price: typeof fallbackPrice === "number" ? fallbackPrice : null,
-          updated_at: nowIso,
-          source: "market_fallback",
-          degraded: true,
+          status: "error",
+          code: "PRICE_UNAVAILABLE",
+          message: "Price unavailable from upstream and fallback cache",
         },
-        { status: 200 }
+        { status: 503 }
       );
     } catch {
       return NextResponse.json(
         {
-          symbol,
-          currency,
-          price: null,
-          updated_at: nowIso,
-          source: "degraded_fallback",
-          degraded: true,
+          status: "error",
+          code: "PRICE_UNAVAILABLE",
+          message: "Price service unavailable",
         },
-        { status: 200 }
+        { status: 503 }
       );
     }
   }

@@ -1,0 +1,12 @@
+.next
+node_modules
+npm-debug.log*
+.env*
+!.env.example
+coverage
+dist
+out
+.git
+.gitignore
+Dockerfile
+*.log

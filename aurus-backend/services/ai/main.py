@@ -4,22 +4,21 @@ import os
 from pathlib import Path
 from typing import Any
 
-import torch
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
-from services.ai.model import ModelMetadata, OhlcvTransformer, load_checkpoint
 from shared.database import engine
 from shared.schemas import HealthResponse
 
 MODEL_PATH = Path(os.getenv("AI_MODEL_PATH", "services/ai/models/transformer_ohlcv.pt"))
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 app = FastAPI(title="aurus-ai", version="1.0.0")
 
-model: OhlcvTransformer | None = None
-metadata: ModelMetadata | None = None
+model: Any | None = None
+metadata: Any | None = None
+torch_module: Any | None = None
+device: Any | None = None
 
 
 class OhlcvPoint(BaseModel):
@@ -47,7 +46,18 @@ class SignalResponse(BaseModel):
     probabilities: dict[str, float]
 
 
-def _ensure_model_loaded() -> tuple[OhlcvTransformer, ModelMetadata]:
+def _load_torch_runtime() -> tuple[Any, Any]:
+    global torch_module
+    global device
+    if torch_module is None or device is None:
+        import torch
+
+        torch_module = torch
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch_module, device
+
+
+def _ensure_model_loaded() -> tuple[Any, Any]:
     global model
     global metadata
     if model is None or metadata is None:
@@ -59,11 +69,15 @@ def _ensure_model_loaded() -> tuple[OhlcvTransformer, ModelMetadata]:
                     "Train model with: python scripts/train_ai_model.py --csv <ohlcv.csv>"
                 ),
             )
-        model, metadata = load_checkpoint(MODEL_PATH, DEVICE)
+        from services.ai.model import load_checkpoint
+
+        _, runtime_device = _load_torch_runtime()
+        model, metadata = load_checkpoint(MODEL_PATH, runtime_device)
     return model, metadata
 
 
-def _prepare_input(points: list[OhlcvPoint], meta: ModelMetadata) -> torch.Tensor:
+def _prepare_input(points: list[OhlcvPoint], meta: Any) -> Any:
+    torch, runtime_device = _load_torch_runtime()
     rows = [[p.open, p.high, p.low, p.close, p.volume] for p in points]
     if len(rows) < meta.seq_len:
         raise HTTPException(
@@ -72,9 +86,9 @@ def _prepare_input(points: list[OhlcvPoint], meta: ModelMetadata) -> torch.Tenso
         )
 
     seq = rows[-meta.seq_len :]
-    x = torch.tensor(seq, dtype=torch.float32, device=DEVICE)
-    mean = torch.tensor(meta.mean, dtype=torch.float32, device=DEVICE)
-    std = torch.tensor(meta.std, dtype=torch.float32, device=DEVICE)
+    x = torch.tensor(seq, dtype=torch.float32, device=runtime_device)
+    mean = torch.tensor(meta.mean, dtype=torch.float32, device=runtime_device)
+    std = torch.tensor(meta.std, dtype=torch.float32, device=runtime_device)
     std = torch.where(std < 1e-8, torch.ones_like(std), std)
     x = (x - mean) / std
     return x.unsqueeze(0)
@@ -128,10 +142,24 @@ async def health() -> HealthResponse:
     return HealthResponse(service="ai", status="ok" if loaded else "degraded")
 
 
+@app.get("/ready")
+async def ready() -> dict[str, Any]:
+    loaded = MODEL_PATH.exists()
+    if not loaded:
+        raise HTTPException(status_code=503, detail="AI model checkpoint not available")
+    return {
+        "service": "ai",
+        "status": "ready",
+        "model_path": str(MODEL_PATH),
+        "model_loaded": True,
+    }
+
+
 @app.post("/ai/signal", response_model=SignalResponse)
 async def ai_signal(request: SignalRequest) -> SignalResponse:
     loaded_model, meta = _ensure_model_loaded()
     x = _prepare_input(request.ohlcv, meta)
+    torch, _ = _load_torch_runtime()
 
     with torch.no_grad():
         logits = loaded_model(x)
@@ -150,6 +178,7 @@ async def ai_signal_by_symbol(symbol: str = Query(default="BTCUSD")) -> SignalRe
         loaded_model, meta = _ensure_model_loaded()
         candles = await _build_ohlcv_from_db(symbol=symbol.upper(), seq_len=meta.seq_len)
         x = _prepare_input(candles, meta)
+        torch, _ = _load_torch_runtime()
 
         with torch.no_grad():
             logits = loaded_model(x)

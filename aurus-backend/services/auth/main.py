@@ -12,12 +12,15 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 
 from shared.auth import MAX_BCRYPT_PASSWORD_BYTES, create_access_token, hash_password, verify_password
+from shared.config import get_settings
 from shared.database import engine
+from shared.database import wait_for_database
 from shared.schemas import ErrorResponse, SuccessResponse
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 
 async def init_database() -> None:
@@ -28,6 +31,7 @@ async def init_database() -> None:
     for attempt in range(1, max_retries + 1):
         try:
             logger.info(f"Initializing database (attempt {attempt}/{max_retries})...")
+            await wait_for_database(max_attempts=3)
             
             async with engine.begin() as connection:
                 # Create users table
@@ -98,7 +102,8 @@ app = FastAPI(title="aurus-auth", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.cors_allowed_origins_list,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -233,6 +238,11 @@ async def health_ready() -> JSONResponse:
             status_code=503,
             content={"status": "not_ready", "reason": "database unreachable"}
         )
+
+
+@app.get("/ready")
+async def ready() -> JSONResponse:
+    return await health_ready()
 
 
 @app.post("/auth/register")

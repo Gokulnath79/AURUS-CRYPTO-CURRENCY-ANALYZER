@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 
 from shared.config import get_settings
-from shared.database import engine
+from shared.database import engine, wait_for_database
 from shared.redis_client import redis_client
 from shared.schemas import HealthResponse
 
@@ -31,6 +31,7 @@ class ProcessingService:
         self.latest_metrics: dict[str, dict[str, float | str]] = defaultdict(dict)
 
     async def start(self) -> None:
+        await wait_for_database()
         await self._ensure_schema()
         await self._start_consumer_with_retry()
         self.consumer_task = asyncio.create_task(self._consume_loop(), name="processor-consumer")

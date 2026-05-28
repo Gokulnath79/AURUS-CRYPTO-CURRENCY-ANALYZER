@@ -1,4 +1,5 @@
 from functools import lru_cache
+import secrets
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,9 +17,14 @@ class Settings(BaseSettings):
     timescale_db: str = "aurus"
     timescale_user: str = "aurus"
     timescale_password: str = "aurus_password"
+    database_pool_size: int = 8
+    database_max_overflow: int = 4
+    database_pool_timeout_seconds: int = 20
 
     redis_host: str = "localhost"
     redis_port: int = 6379
+    redis_socket_timeout_seconds: float = 3.0
+    redis_socket_connect_timeout_seconds: float = 3.0
 
     kafka_bootstrap_servers: str = Field(default="localhost:9092")
     kafka_client_id: str = "aurus-backend"
@@ -42,9 +48,10 @@ class Settings(BaseSettings):
     chat_max_tokens: int = 400
     chat_context_limit: int = 30
 
-    jwt_secret_key: str = "change_me_in_production"
+    jwt_secret_key: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60 * 24
+    cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     supported_symbols: str = (
         "BTCUSD,ETHUSD,USDTUSD,SOLUSD,XRPUSD,BNBUSD,USDCUSD,ADAUSD,DOGEUSD,TRXUSD,SHIBUSD,BDXUSD"
@@ -66,6 +73,10 @@ class Settings(BaseSettings):
     @property
     def supported_symbols_list(self) -> list[str]:
         return [s.strip().upper() for s in self.supported_symbols.split(",") if s.strip()]
+
+    @property
+    def cors_allowed_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
 
 
 @lru_cache

@@ -11,18 +11,17 @@ from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnec
 from fastapi.middleware.cors import CORSMiddleware  # ✅ ADD THIS
 
 from shared.config import get_settings
-from shared.redis_client import check_redis, redis_client
+from shared.redis_client import check_redis, redis_client, wait_for_redis
 from shared.schemas import HealthResponse
 
 settings = get_settings()
 app = FastAPI(title="aurus-api", version="2.0.0")
 logger = logging.getLogger("api")
 
-# ✅ ADD THIS BLOCK
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.cors_allowed_origins_list,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -52,10 +51,15 @@ API_SYMBOL_TO_COIN_ID = {
     "LINK": "chainlink",
 }
 
-PRICE_CACHE_TTL = 5
+PRICE_CACHE_TTL = 10
 MARKET_CACHE_TTL = 60
 SPREAD_CACHE_TTL = 10
 STALE_CACHE_TTL = 86400
+UPSTREAM_REQUEST_TIMEOUT_SECONDS = 10.0
+UPSTREAM_RETRY_ATTEMPTS = 2
+UPSTREAM_CIRCUIT_BREAKER_FAILURES = 4
+UPSTREAM_CIRCUIT_BREAKER_MAX_OPEN_SECONDS = 120.0
+UPSTREAM_PRICE_POLL_BASE_SECONDS = 15.0
 
 STATIC_FX_RATES = {
     "usd": 1.0,
@@ -69,6 +73,10 @@ STATIC_FX_RATES = {
 _price_task: asyncio.Task | None = None
 _market_throttle_lock = asyncio.Lock()
 _market_last_request_at: dict[str, float] = {}
+_price_refresh_lock = asyncio.Lock()
+_price_refresh_last_at = 0.0
+_upstream_failure_count = 0
+_upstream_circuit_open_until = 0.0
 
 
 def _now_iso() -> str:
@@ -138,19 +146,55 @@ def _is_non_empty_payload(payload: Any) -> bool:
 
 
 async def _fetch_json(path: str, params: dict[str, Any]) -> Any:
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(f"{COINGECKO_BASE}{path}", params=params)
-            if response.status_code == 429:
-                return None
-            if response.status_code >= 400:
-                return None
-            payload = response.json()
-            if not _is_non_empty_payload(payload):
-                return None
-            return payload
-    except Exception:
+    global _upstream_failure_count
+    global _upstream_circuit_open_until
+
+    now = time.monotonic()
+    if now < _upstream_circuit_open_until:
         return None
+
+    backoff_seconds = 0.35
+    last_error_status: int | None = None
+
+    for attempt in range(UPSTREAM_RETRY_ATTEMPTS + 1):
+        try:
+            async with httpx.AsyncClient(timeout=UPSTREAM_REQUEST_TIMEOUT_SECONDS) as client:
+                response = await client.get(f"{COINGECKO_BASE}{path}", params=params)
+
+            if response.status_code == 429:
+                last_error_status = 429
+            elif response.status_code >= 400:
+                last_error_status = response.status_code
+            else:
+                payload = response.json()
+                if _is_non_empty_payload(payload):
+                    _upstream_failure_count = 0
+                    _upstream_circuit_open_until = 0.0
+                    return payload
+
+            if attempt < UPSTREAM_RETRY_ATTEMPTS:
+                await asyncio.sleep(backoff_seconds)
+                backoff_seconds = min(backoff_seconds * 2.0, 2.5)
+                continue
+        except Exception:  # noqa: BLE001
+            if attempt < UPSTREAM_RETRY_ATTEMPTS:
+                await asyncio.sleep(backoff_seconds)
+                backoff_seconds = min(backoff_seconds * 2.0, 2.5)
+                continue
+
+    _upstream_failure_count += 1
+    if _upstream_failure_count >= UPSTREAM_CIRCUIT_BREAKER_FAILURES:
+        open_seconds = min(
+            UPSTREAM_CIRCUIT_BREAKER_MAX_OPEN_SECONDS,
+            float(2 ** (_upstream_failure_count - UPSTREAM_CIRCUIT_BREAKER_FAILURES + 1)) * 5.0,
+        )
+        _upstream_circuit_open_until = time.monotonic() + open_seconds
+        if last_error_status == 429:
+            logger.warning("upstream circuit breaker opened for %.1fs after repeated 429 responses", open_seconds)
+        else:
+            logger.warning("upstream circuit breaker opened for %.1fs after repeated failures", open_seconds)
+
+    return None
 
 
 async def _cached_external_json(
@@ -190,10 +234,10 @@ async def _cached_external_json(
             await redis_client.delete(lock_key)
 
 
-async def _refresh_prices_once() -> None:
+async def _refresh_prices_once() -> bool:
     coin_ids = list(API_SYMBOL_TO_COIN_ID.values())
     if not coin_ids:
-        return
+        return False
 
     ids_param = ",".join(coin_ids)
     vs_currencies = ",".join(sorted(SUPPORTED_FIAT))
@@ -206,9 +250,10 @@ async def _refresh_prices_once() -> None:
         },
     )
     if not isinstance(payload, dict):
-        return
+        return False
 
     now = _now_iso()
+    updates = 0
     for coin_id in coin_ids:
         row = payload.get(coin_id) if isinstance(payload, dict) else None
         if not isinstance(row, dict):
@@ -227,6 +272,7 @@ async def _refresh_prices_once() -> None:
             "source": "coingecko",
         }
         await _cache_set_json(f"price:{coin_id}:usd:base", base_item, PRICE_CACHE_TTL)
+        updates += 1
 
         for fiat in SUPPORTED_FIAT:
             direct = row.get(fiat)
@@ -240,15 +286,39 @@ async def _refresh_prices_once() -> None:
                 "source": "coingecko",
             }
             await _cache_set_json(f"price:{coin_id}:{fiat}", item, PRICE_CACHE_TTL)
+            updates += 1
+
+    return updates > 0
 
 
 async def _price_updater_loop() -> None:
+    delay_seconds = UPSTREAM_PRICE_POLL_BASE_SECONDS
     while True:
         try:
-            await _refresh_prices_once()
-        except Exception:
-            pass
-        await asyncio.sleep(5)
+            refreshed = await _refresh_prices_once()
+            if refreshed:
+                delay_seconds = UPSTREAM_PRICE_POLL_BASE_SECONDS
+            else:
+                delay_seconds = min(delay_seconds * 1.8, UPSTREAM_CIRCUIT_BREAKER_MAX_OPEN_SECONDS)
+        except Exception:  # noqa: BLE001
+            delay_seconds = min(delay_seconds * 1.8, UPSTREAM_CIRCUIT_BREAKER_MAX_OPEN_SECONDS)
+        await asyncio.sleep(delay_seconds)
+
+
+async def _throttled_batch_price_refresh(min_interval_seconds: float = 5.0) -> bool:
+    global _price_refresh_last_at
+
+    now = time.monotonic()
+    if now - _price_refresh_last_at < min_interval_seconds:
+        return False
+
+    async with _price_refresh_lock:
+        now = time.monotonic()
+        if now - _price_refresh_last_at < min_interval_seconds:
+            return False
+        refreshed = await _refresh_prices_once()
+        _price_refresh_last_at = time.monotonic()
+        return refreshed
 
 
 async def _read_metric(symbol: str) -> dict[str, str]:
@@ -381,6 +451,46 @@ def _is_valid_market_payload(payload: Any) -> bool:
     )
 
 
+def _derive_spread_from_market_payload(payload: Any) -> float | None:
+    if not isinstance(payload, dict):
+        return None
+
+    high = payload.get("high_24h")
+    low = payload.get("low_24h")
+    if isinstance(high, (int, float)) and isinstance(low, (int, float)) and float(high) >= float(low):
+        return float(high) - float(low)
+
+    prices = payload.get("prices")
+    if not isinstance(prices, list) or not prices:
+        return None
+    values: list[float] = []
+    for row in prices:
+        if isinstance(row, dict):
+            val = row.get("price")
+            if isinstance(val, (int, float)):
+                values.append(float(val))
+        elif isinstance(row, list) and len(row) >= 2 and isinstance(row[1], (int, float)):
+            values.append(float(row[1]))
+    if len(values) < 2:
+        return None
+    return max(values) - min(values)
+
+
+async def _fallback_spread_from_market(symbol: str) -> float | None:
+    try:
+        coin_id = _resolve_coin_id(symbol)
+    except HTTPException:
+        return None
+
+    market_key = f"market:{coin_id}:usd:1"
+    for key in (market_key, f"{market_key}:stale"):
+        payload = await _cache_get_json(key)
+        spread = _derive_spread_from_market_payload(payload)
+        if isinstance(spread, (int, float)):
+            return float(spread)
+    return None
+
+
 def _fx_rate_from_prices(fiat_price: float | None, usd_price: float | None, fiat: str) -> float | None:
     if fiat == "usd":
         return 1.0
@@ -488,11 +598,7 @@ async def startup_event() -> None:
     global _price_task
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
     logger.info("api startup: checking redis connectivity")
-    # Initialize Redis connection
-    redis_ok = await check_redis()
-    if not redis_ok:
-        logger.error("api startup failed: redis unavailable")
-        raise RuntimeError("Redis connection failed during startup")
+    await wait_for_redis()
     logger.info("api startup: redis connected, refreshing warm price cache")
     await _refresh_prices_once()
     _price_task = asyncio.create_task(_price_updater_loop())
@@ -519,6 +625,17 @@ async def health() -> HealthResponse:
     return HealthResponse(service="api", status=status)
 
 
+@app.get("/ready")
+async def ready() -> dict[str, Any]:
+    redis_ok = await check_redis()
+    if not redis_ok:
+        raise HTTPException(status_code=503, detail="Redis unavailable")
+    return {
+        "service": "api",
+        "status": "ready",
+    }
+
+
 @app.get("/api/price")
 async def api_price(
     symbol: str = Query(default="bitcoin", min_length=2, max_length=40),
@@ -531,6 +648,12 @@ async def api_price(
     cached = await _cache_get_json(cache_key)
     if isinstance(cached, dict):
         return cached
+
+    refreshed = await _throttled_batch_price_refresh()
+    if refreshed:
+        warmed = await _cache_get_json(cache_key)
+        if isinstance(warmed, dict):
+            return warmed
 
     direct = await _cached_external_json(
         cache_key=f"price:direct:{coin_id}:{fiat}",
@@ -611,7 +734,6 @@ async def get_market(
         throttled_fallback = _market_payload_fallback(coin_id, fiat, normalized_days, await _latest_cached_price(coin_id, fiat))
         throttled_fallback["source"] = "throttled_degraded"
         throttled_fallback["degraded"] = True
-        await _cache_set_json(market_cache_key, throttled_fallback, 5, update_stale=False)
         return throttled_fallback
 
     snapshot = await _cached_external_json(
@@ -682,7 +804,6 @@ async def get_market(
         )
         fallback_payload["source"] = "degraded_fallback"
         fallback_payload["degraded"] = True
-        await _cache_set_json(market_cache_key, fallback_payload, 8, update_stale=False)
         return fallback_payload
 
     last_market_cap = None
@@ -744,12 +865,13 @@ async def api_spread(
             "source": "processor",
         }
     except Exception:
+        derived_spread = await _fallback_spread_from_market(normalized_symbol)
         payload = {
             "symbol": normalized_symbol,
-            "spread": 0.0,
+            "spread": float(derived_spread) if isinstance(derived_spread, (int, float)) else 0.0,
             "spread_type": "cross_exchange_spread",
             "updated_at": _now_iso(),
-            "source": "fallback",
+            "source": "market_range_fallback" if isinstance(derived_spread, (int, float)) else "fallback",
         }
 
     await _cache_set_json(cache_key, payload, SPREAD_CACHE_TTL)

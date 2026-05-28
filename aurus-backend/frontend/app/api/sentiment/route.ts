@@ -31,24 +31,28 @@ export async function GET(request: NextRequest) {
       30000
     );
 
-    return NextResponse.json(data, { status: 200 });
+    return NextResponse.json({ status: "success", data }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       {
-        signal: "neutral",
-        fear_greed_index: 50,
-        counts: { bullish: 0, bearish: 0, neutral: 1 },
-        confidence_avg: { bullish: 0, bearish: 0, neutral: 1 },
-        latest: {
-          label: "neutral",
-          confidence: 1,
-          text: "Sentiment unavailable",
-          timestamp: new Date().toISOString(),
+        status: "degraded",
+        message: "Sentiment fallback",
+        data: {
+          signal: "neutral",
+          fear_greed_index: 50,
+          counts: { bullish: 0, bearish: 0, neutral: 1 },
+          confidence_avg: { bullish: 0, bearish: 0, neutral: 1 },
+          latest: {
+            label: "neutral",
+            confidence: 1,
+            text: "Sentiment unavailable",
+            timestamp: new Date().toISOString(),
+          },
+          processed_messages: 0,
+          updated_at: new Date().toISOString(),
         },
-        processed_messages: 0,
-        updated_at: new Date().toISOString(),
       },
-      { status: 200 }
+      { status: 502 }
     );
   }
 }

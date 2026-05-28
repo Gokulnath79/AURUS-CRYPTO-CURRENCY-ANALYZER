@@ -29,23 +29,31 @@ export async function GET(request: NextRequest) {
     if (!response.ok || !data || typeof data !== "object") {
       return NextResponse.json(
         {
+          status: "degraded",
+          message: "AI signal fallback",
+          data: {
+            signal: "neutral",
+            confidence: 50,
+            probabilities: { bullish: 0.33, bearish: 0.33, neutral: 0.34 },
+          },
+        },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json({ status: "success", data }, { status: 200 });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        status: "degraded",
+        message: "AI service unavailable",
+        data: {
           signal: "neutral",
           confidence: 50,
           probabilities: { bullish: 0.33, bearish: 0.33, neutral: 0.34 },
         },
-        { status: 200 }
-      );
-    }
-
-    return NextResponse.json(data, { status: 200 });
-  } catch (error) {
-    return NextResponse.json(
-      {
-        signal: "neutral",
-        confidence: 50,
-        probabilities: { bullish: 0.33, bearish: 0.33, neutral: 0.34 },
       },
-      { status: 200 }
+      { status: 503 }
     );
   }
 }
@@ -63,7 +71,17 @@ export async function POST(request: NextRequest) {
     );
 
     const data = await response.json();
-    return NextResponse.json(data, { status: response.status });
+    if (!response.ok) {
+      return NextResponse.json(
+        {
+          status: "error",
+          code: "AI_UPSTREAM_ERROR",
+          message: (data as any)?.detail ?? "AI service returned an error",
+        },
+        { status: response.status }
+      );
+    }
+    return NextResponse.json({ status: "success", data }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       {

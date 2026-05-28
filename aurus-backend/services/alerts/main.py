@@ -38,6 +38,14 @@ async def health() -> HealthResponse:
     return HealthResponse(service="alerts", status="ok" if redis_ok else "degraded")
 
 
+@app.get("/ready")
+async def ready() -> dict[str, Any]:
+    redis_ok = await check_redis()
+    if not redis_ok:
+        raise HTTPException(status_code=503, detail="Redis unavailable")
+    return {"service": "alerts", "status": "ready"}
+
+
 @app.post("/alerts", response_model=AlertCreateResponse)
 async def create_alert(request: AlertCreateRequest) -> AlertCreateResponse:
     created_at = datetime.now(timezone.utc).isoformat()

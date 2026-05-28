@@ -61,24 +61,28 @@ export async function GET(request: NextRequest) {
       { shouldCache: isCacheableMarketPayload }
     );
 
-    return NextResponse.json(data, { status: 200 });
+    return NextResponse.json({ status: "success", data }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       {
-        symbol,
-        currency: currency.toLowerCase(),
-        days,
-        price: null,
-        updated_at: new Date(now).toISOString(),
-        market_cap: null,
-        volume_24h: null,
-        high_24h: null,
-        low_24h: null,
-        prices: [],
-        source: "degraded_fallback",
-        degraded: true,
+        status: "degraded",
+        message: "Market data degraded fallback",
+        data: {
+          symbol,
+          currency: currency.toLowerCase(),
+          days,
+          price: null,
+          updated_at: new Date(now).toISOString(),
+          market_cap: null,
+          volume_24h: null,
+          high_24h: null,
+          low_24h: null,
+          prices: [],
+          source: "degraded_fallback",
+          degraded: true,
+        },
       },
-      { status: 200 }
+      { status: 502 }
     );
   }
 }

@@ -33,17 +33,21 @@ export async function GET(request: NextRequest) {
       10000
     );
 
-    return NextResponse.json(data, { status: 200 });
+    return NextResponse.json({ status: "success", data }, { status: 200 });
   } catch (error) {
     return NextResponse.json(
       {
-        symbol,
-        spread: 0,
-        spread_type: "cross_exchange_spread",
-        updated_at: new Date().toISOString(),
-        source: "fallback",
+        status: "degraded",
+        message: "Spread fallback",
+        data: {
+          symbol,
+          spread: 0,
+          spread_type: "cross_exchange_spread",
+          updated_at: new Date().toISOString(),
+          source: "fallback",
+        },
       },
-      { status: 200 }
+      { status: 502 }
     );
   }
 }

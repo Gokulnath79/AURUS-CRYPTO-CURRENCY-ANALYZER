@@ -44,6 +44,7 @@ class IngestMessage:
 class SentimentEngine:
     def __init__(self) -> None:
         self.classifier = None
+        self.classifier_task: asyncio.Task[Any] | None = None
         self.window = deque(maxlen=max(20, settings.sentiment_window_size))
         self.ingest_task: asyncio.Task[Any] | None = None
         self.shutdown_event = asyncio.Event()
@@ -64,6 +65,10 @@ class SentimentEngine:
         ]
 
     async def start(self) -> None:
+        self.classifier_task = asyncio.create_task(self._load_classifier(), name="sentiment-model-load")
+        self.ingest_task = asyncio.create_task(self._ingest_loop(), name="sentiment-ingest")
+
+    async def _load_classifier(self) -> None:
         try:
             self.classifier = await asyncio.to_thread(
                 pipeline,
@@ -74,7 +79,6 @@ class SentimentEngine:
         except Exception as exc:  # noqa: BLE001
             logger.exception("failed to initialize sentiment model: %s", exc)
             self.classifier = None
-        self.ingest_task = asyncio.create_task(self._ingest_loop(), name="sentiment-ingest")
 
     async def stop(self) -> None:
         self.shutdown_event.set()
@@ -83,6 +87,11 @@ class SentimentEngine:
             with suppress(asyncio.CancelledError):
                 await self.ingest_task
             self.ingest_task = None
+        if self.classifier_task is not None:
+            self.classifier_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.classifier_task
+            self.classifier_task = None
 
     async def _ingest_loop(self) -> None:
         interval = max(0.25, settings.sentiment_ingest_interval_seconds)
@@ -105,6 +114,8 @@ class SentimentEngine:
 
     async def process_message(self, msg: IngestMessage) -> None:
         if self.classifier is None:
+            if self.classifier_task is not None and not self.classifier_task.done():
+                raise RuntimeError("sentiment classifier is still loading")
             raise RuntimeError("sentiment classifier is not initialized")
 
         result = await asyncio.to_thread(self.classifier, msg.text, truncation=True)
